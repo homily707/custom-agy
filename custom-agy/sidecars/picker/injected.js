@@ -1,7 +1,7 @@
 (function boot() {
   'use strict';
 
-  const VERSION = '0.3.1';
+  const VERSION = '0.3.2';
   const GLOBAL_KEY = '__agHoverModelPicker';
   const BRIDGE_KEY = '__agHoverModelPickerBridge';
   const BINDING_NAME = '__agHoverModelPickerCall';
@@ -1274,8 +1274,59 @@
       font-size: 11px;
       cursor: pointer;
     }
+    .sd-footer-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
     .sd-footer-btn:hover {
       background: var(--hmp-hover);
+    }
+    .stats-drawer.resizing {
+      transition: none;
+      user-select: none;
+    }
+    .sd-resize-handle {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 5px;
+      cursor: ew-resize;
+      z-index: 6;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
+    }
+    .sd-resize-handle:hover,
+    .stats-drawer.resizing .sd-resize-handle {
+      background: color-mix(in srgb, var(--hmp-accent) 45%, transparent);
+    }
+    .stats-drawer.expanded .sd-resize-handle {
+      display: none;
+    }
+    .sd-table tfoot td {
+      position: sticky;
+      bottom: 0;
+      z-index: 2;
+      background: var(--hmp-bg);
+      border-top: 1px solid var(--hmp-border);
+      padding: 7px 8px;
+      font-weight: 600;
+      color: var(--hmp-fg);
+      white-space: nowrap;
+    }
+    .stats-drawer:not(.expanded) .sd-table tfoot td {
+      padding: 6px 6px;
+      font-size: 11.5px;
+    }
+    .sd-table tfoot td.col-wide {
+      color: var(--hmp-muted);
+      font-weight: 400;
+      font-size: 11px;
+    }
+    .tps-unreliable {
+      color: var(--hmp-muted);
+      opacity: 0.65;
     }
   `;
 
@@ -1384,6 +1435,7 @@
   statsDrawer.setAttribute('role', 'dialog');
   statsDrawer.setAttribute('aria-label', '会话统计');
   statsDrawer.innerHTML = `
+    <div class="sd-resize-handle" id="hmp-sd-resize" title="拖拽调整宽度" aria-hidden="true"></div>
     <header class="sd-header">
       <div class="sd-title-wrap">
         <strong class="sd-title">会话统计</strong>
@@ -1421,11 +1473,15 @@
           </tr>
         </thead>
         <tbody id="hmp-sd-tbody"></tbody>
+        <tfoot id="hmp-sd-tfoot"></tfoot>
       </table>
     </div>
     <footer class="sd-footer">
       <span id="hmp-sd-foot-count">—</span>
-      <button type="button" class="sd-footer-btn" id="hmp-sd-toggle-all">展开全部</button>
+      <div class="sd-footer-actions">
+        <button type="button" class="sd-footer-btn" id="hmp-sd-sort">正序</button>
+        <button type="button" class="sd-footer-btn" id="hmp-sd-toggle-all">展开全部</button>
+      </div>
     </footer>
   `;
 
@@ -2475,15 +2531,47 @@
   }
 
   // --- Conversation Stats Sidebar & Full-Dialog Controller -----------------
+  const LS_EXPANDED_KEY = 'ag-custom-stats-expanded';
+  const LS_ORDER_KEY = 'ag-custom-stats-order';
+  const LS_WIDTH_KEY = 'ag-custom-stats-width';
+  const lsGet = key => {
+    try { return localStorage.getItem(key); } catch { return null; }
+  };
+  const lsSet = (key, val) => {
+    try { localStorage.setItem(key, String(val)); } catch {}
+  };
+  const clampSidebarWidth = w => {
+    const maxW = Math.max(360, Math.min(720, Math.round(window.innerWidth * 0.65)));
+    return Math.max(320, Math.min(maxW, Math.round(Number(w) || 416)));
+  };
+
   let isStatsDrawerOpen = false;
-  let isStatsExpanded = false; // false = narrow right sidebar, true = cover main dialog
+  let isStatsExpanded = lsGet(LS_EXPANDED_KEY) === '1';
+  let statsOrderDesc = lsGet(LS_ORDER_KEY) === 'desc';
+  let statsSidebarWidth = clampSidebarWidth(lsGet(LS_WIDTH_KEY));
   let activeStatsEntry = null;
   let statsConvId = null;
   let statsDetails = null;
   let statsLoading = false;
   let statsLastFetch = 0;
+  let statsFetchedSummaryFp = '';
+  let lastStatsRenderKey = '';
   const expandedTurns = new Set();
   let expandedInitConvId = null;
+
+  function summaryFingerprint(summary) {
+    if (!summary || typeof summary !== 'object') return '';
+    return JSON.stringify([
+      summary.conversationId || null,
+      summary.rounds ?? null,
+      summary.steps ?? null,
+      summary.totalTokens ?? null,
+      summary.outputTokens ?? null,
+      summary.cacheHitRate ?? null,
+      summary.tps ?? null,
+      summary.status ?? null,
+    ]);
+  }
 
   function findMainDialogRect(entry) {
     const candidates = [];
@@ -2538,7 +2626,7 @@
       statsDrawer.classList.remove('expanded');
       statsDrawer.style.left = '';
       statsDrawer.style.top = '';
-      statsDrawer.style.width = '';
+      statsDrawer.style.width = `${clampSidebarWidth(statsSidebarWidth)}px`;
       statsDrawer.style.height = '';
       statsDrawer.style.right = '';
       statsDrawer.style.bottom = '';
@@ -2548,7 +2636,7 @@
     }
   }
 
-  function renderStatsDrawer() {
+  function renderStatsDrawer({ forceRender = false } = {}) {
     if (!isStatsDrawerOpen) return;
     applyTheme();
     positionStatsDrawer();
@@ -2558,12 +2646,50 @@
     const emptyEl = $ctx('hmp-sd-empty');
     const tableEl = $ctx('hmp-sd-table');
     const tbody = $ctx('hmp-sd-tbody');
+    const tfoot = $ctx('hmp-sd-tfoot');
     const footCount = $ctx('hmp-sd-foot-count');
     const toggleAllBtn = $ctx('hmp-sd-toggle-all');
+    const sortBtn = $ctx('hmp-sd-sort');
 
     const details = statsDetails;
     const summary = details?.summary || activeStatsEntry?.data?.summary || null;
     const turns = Array.isArray(details?.turns) ? details.turns : [];
+
+    // Auto-expand the latest turn on first open of a conversation.
+    let justInitializedConv = false;
+    if (turns.length && expandedInitConvId !== statsConvId) {
+      expandedInitConvId = statsConvId;
+      justInitializedConv = true;
+      expandedTurns.clear();
+      const latestTurn = turns[turns.length - 1];
+      if (latestTurn && latestTurn.steps?.length) {
+        expandedTurns.add(latestTurn.index);
+      }
+    }
+
+    const lastTurn = turns[turns.length - 1] || null;
+    const renderKey = JSON.stringify([
+      statsConvId,
+      isStatsExpanded,
+      statsOrderDesc,
+      statsLoading && !turns.length,
+      details?.error || null,
+      summaryFingerprint(summary),
+      turns.length,
+      lastTurn?.index ?? null,
+      lastTurn?.stepCount ?? null,
+      lastTurn?.outputTokens ?? null,
+      lastTurn?.totalSeconds ?? null,
+      [...expandedTurns].sort((a, b) => a - b),
+    ]);
+
+    if (sortBtn) {
+      sortBtn.textContent = statsOrderDesc ? '最新在前' : '正序';
+      sortBtn.title = statsOrderDesc ? '当前：最新轮次在前，点击切换为正序' : '当前：第 1 轮在前，点击切换为最新在前';
+    }
+
+    if (!forceRender && renderKey === lastStatsRenderKey) return;
+    lastStatsRenderKey = renderKey;
 
     if (summary) {
       pillEl.textContent = `${summary.rounds} 轮 · ${summary.steps} 步`;
@@ -2602,33 +2728,37 @@
       return;
     }
 
-    // Auto-expand the latest turn on first open of a conversation.
-    if (expandedInitConvId !== statsConvId) {
-      expandedInitConvId = statsConvId;
-      expandedTurns.clear();
-      const latestTurn = turns[turns.length - 1];
-      if (latestTurn && latestTurn.steps?.length) {
-        expandedTurns.add(latestTurn.index);
-      }
-    }
-
     emptyEl.hidden = true;
     tableEl.hidden = false;
     tbody.textContent = '';
+    if (tfoot) tfoot.textContent = '';
 
     const expandableTurns = turns.filter(t => Array.isArray(t.steps) && t.steps.length > 0);
     const allExpanded = expandableTurns.length > 0 && expandableTurns.every(t => expandedTurns.has(t.index));
     toggleAllBtn.textContent = allExpanded ? '折叠全部' : '展开全部';
-    footCount.textContent = `${turns.length} 轮 · ${summary?.steps ?? turns.reduce((a, t) => a + (t.stepCount || 0), 0)} 步`;
+    const totalStepCount = summary?.steps ?? turns.reduce((a, t) => a + (t.stepCount || 0), 0);
+    footCount.textContent = `${turns.length} 轮 · ${totalStepCount} 步`;
 
     const tight = !isStatsExpanded;
+    const orderedTurns = statsOrderDesc ? [...turns].reverse() : turns;
+    const latestTurnIndex = turns[turns.length - 1]?.index ?? null;
+    let latestTurnRowEl = null;
 
-    for (const turn of turns) {
+    const mkNum = (textVal, extraClass = '', title = '') => {
+      const td = document.createElement('td');
+      td.className = `num ${extraClass}`.trim();
+      td.textContent = textVal;
+      if (title) td.title = title;
+      return td;
+    };
+
+    for (const turn of orderedTurns) {
       const hasSteps = Array.isArray(turn.steps) && turn.steps.length > 0;
       const isExp = hasSteps && expandedTurns.has(turn.index);
       const tr = document.createElement('tr');
       tr.className = 'turn-row' + (isExp ? ' is-expanded' : '');
       tr.title = `${turn.trigger || `第 ${turn.index} 轮`} | 首 token: ${formatDuration(turn.ttftSeconds)} | 模型用时: ${formatDuration(turn.modelSeconds)}`;
+      if (turn.index === latestTurnIndex) latestTurnRowEl = tr;
 
       // Col 1: Turn / Step
       const tdTurn = document.createElement('td');
@@ -2693,13 +2823,6 @@
         tdContent.appendChild(respDiv);
       }
 
-      const mkNum = (textVal, extraClass = '') => {
-        const td = document.createElement('td');
-        td.className = `num ${extraClass}`.trim();
-        td.textContent = textVal;
-        return td;
-      };
-
       tr.append(
         tdTurn,
         tdTrig,
@@ -2717,7 +2840,7 @@
         tr.addEventListener('click', () => {
           if (expandedTurns.has(turn.index)) expandedTurns.delete(turn.index);
           else expandedTurns.add(turn.index);
-          renderStatsDrawer();
+          renderStatsDrawer({ forceRender: true });
         });
       }
       tbody.appendChild(tr);
@@ -2743,7 +2866,7 @@
           } else if (step.tools?.length) {
             const nTag = document.createElement('span');
             nTag.className = 'step-narrow-tag';
-            nTag.textContent = step.actionLabel || step.tools[0];
+            nTag.textContent = step.tools[0];
             nTag.title = stepTitle;
             stepCell.appendChild(nTag);
           }
@@ -2763,6 +2886,10 @@
           actTag.title = stepTitle;
           tdSContent.appendChild(actTag);
 
+          const tpsCell = step.tpsUnreliable
+            ? mkNum('—', 'tps-unreliable', '短工具调用窗口，速度样本不稳定，已从均值排除')
+            : mkNum(formatTps(step.tps, tight));
+
           sr.append(
             tdStep,
             tdSTrig,
@@ -2772,12 +2899,58 @@
             mkNum(formatHitPct(step.cacheHitRate, tight ? 1 : 2)),
             mkNum(formatDuration(step.ttftSeconds), 'col-wide'),
             mkNum(formatDuration(step.modelSeconds), 'col-wide'),
-            mkNum(formatTps(step.tps, tight)),
+            tpsCell,
             mkNum(formatDuration(step.totalSeconds, tight))
           );
           tbody.appendChild(sr);
         }
       }
+    }
+
+    // Sticky totals row in tfoot
+    if (tfoot && summary) {
+      const totalOutput = summary.outputTokens ?? turns.reduce((acc, t) => acc + (t.outputTokens ?? 0), 0);
+      const totalTtft = summary.totalTtftSeconds ?? (turns.some(t => t.ttftSeconds !== null)
+        ? turns.reduce((acc, t) => acc + (t.ttftSeconds ?? 0), 0)
+        : null);
+      const totalModel = summary.modelSeconds ?? (turns.some(t => t.modelSeconds !== null)
+        ? turns.reduce((acc, t) => acc + (t.modelSeconds ?? 0), 0)
+        : null);
+      const latestCtx = summary.latestContextTokens ?? [...turns].reverse().find(t => t.contextTokens !== null)?.contextTokens ?? null;
+
+      const ftr = document.createElement('tr');
+      ftr.className = 'totals-row';
+
+      const tdLabel = document.createElement('td');
+      tdLabel.textContent = '合计';
+
+      const tdEmpty1 = document.createElement('td');
+      tdEmpty1.className = 'col-wide';
+      tdEmpty1.textContent = `${turns.length} 轮 · ${totalStepCount} 步`;
+
+      const tdEmpty2 = document.createElement('td');
+      tdEmpty2.className = 'col-wide';
+      tdEmpty2.textContent = summary.totalTokens != null ? `总计 ${compact(summary.totalTokens)} tok` : '—';
+
+      ftr.append(
+        tdLabel,
+        tdEmpty1,
+        tdEmpty2,
+        mkNum(compact(latestCtx), '', '最新上下文'),
+        mkNum(compact(totalOutput)),
+        mkNum(formatHitPct(summary.cacheHitRate, tight ? 1 : 2)),
+        mkNum(formatDuration(totalTtft), 'col-wide'),
+        mkNum(formatDuration(totalModel), 'col-wide'),
+        mkNum(formatTps(summary.tps, tight)),
+        mkNum(formatDuration(summary.totalSeconds, tight))
+      );
+      tfoot.appendChild(ftr);
+    }
+
+    if (justInitializedConv && !statsOrderDesc && latestTurnRowEl) {
+      requestAnimationFrame(() => {
+        try { latestTurnRowEl.scrollIntoView({ block: 'nearest' }); } catch {}
+      });
     }
   }
 
@@ -2787,7 +2960,8 @@
     statsConvId = convId;
     if (!convId) {
       statsDetails = { conversationId: null, summary: null, turns: [], error: '当前会话尚无统计数据' };
-      renderStatsDrawer();
+      statsFetchedSummaryFp = '';
+      renderStatsDrawer({ forceRender: true });
       return;
     }
     if (statsLoading) return;
@@ -2796,13 +2970,14 @@
     const refreshBtn = $ctx('hmp-sd-refresh');
     if (refreshBtn) refreshBtn.setAttribute('aria-busy', 'true');
     if (!statsDetails || statsDetails.conversationId !== convId) {
-      renderStatsDrawer();
+      renderStatsDrawer({ forceRender: true });
     }
     try {
       const res = await callSidecar('details', { conversationId: convId, force });
       if (!isStatsDrawerOpen || statsConvId !== convId) return;
       if (res && !res.transient) {
         statsDetails = res;
+        statsFetchedSummaryFp = summaryFingerprint(res.summary || entry.data?.summary);
       }
       renderStatsDrawer();
     } finally {
@@ -2827,8 +3002,10 @@
     const nextConv = findConversationId(entry.trigger) || entry.convId;
     if (nextConv !== statsConvId) {
       statsDetails = null;
+      statsFetchedSummaryFp = '';
+      lastStatsRenderKey = '';
     }
-    renderStatsDrawer();
+    renderStatsDrawer({ forceRender: true });
     void loadStatsDetails(entry, { force: false });
   }
 
@@ -2859,7 +3036,16 @@
     e.preventDefault();
     e.stopPropagation();
     isStatsExpanded = !isStatsExpanded;
-    renderStatsDrawer();
+    lsSet(LS_EXPANDED_KEY, isStatsExpanded ? '1' : '0');
+    renderStatsDrawer({ forceRender: true });
+  });
+
+  $ctx('hmp-sd-sort').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    statsOrderDesc = !statsOrderDesc;
+    lsSet(LS_ORDER_KEY, statsOrderDesc ? 'desc' : 'asc');
+    renderStatsDrawer({ forceRender: true });
   });
 
   $ctx('hmp-sd-refresh').addEventListener('click', e => {
@@ -2880,7 +3066,42 @@
     if (!allExp) {
       for (const t of expandable) expandedTurns.add(t.index);
     }
-    renderStatsDrawer();
+    renderStatsDrawer({ forceRender: true });
+  });
+
+  // Narrow sidebar left-edge resize handle
+  let resizeStartX = 0;
+  let resizeStartW = 0;
+  let isResizingSidebar = false;
+
+  function onSidebarResizeMove(e) {
+    if (!isResizingSidebar) return;
+    const dx = resizeStartX - e.clientX;
+    statsSidebarWidth = clampSidebarWidth(resizeStartW + dx);
+    statsDrawer.style.width = `${statsSidebarWidth}px`;
+  }
+
+  function onSidebarResizeEnd() {
+    if (!isResizingSidebar) return;
+    isResizingSidebar = false;
+    statsDrawer.classList.remove('resizing');
+    window.removeEventListener('pointermove', onSidebarResizeMove, true);
+    window.removeEventListener('pointerup', onSidebarResizeEnd, true);
+    window.removeEventListener('pointercancel', onSidebarResizeEnd, true);
+    lsSet(LS_WIDTH_KEY, statsSidebarWidth);
+  }
+
+  $ctx('hmp-sd-resize').addEventListener('pointerdown', e => {
+    if (isStatsExpanded || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    isResizingSidebar = true;
+    resizeStartX = e.clientX;
+    resizeStartW = statsDrawer.getBoundingClientRect().width || statsSidebarWidth;
+    statsDrawer.classList.add('resizing');
+    window.addEventListener('pointermove', onSidebarResizeMove, true);
+    window.addEventListener('pointerup', onSidebarResizeEnd, true);
+    window.addEventListener('pointercancel', onSidebarResizeEnd, true);
   });
 
   async function refreshCtxEntry(entry, { force = false, quotaRefresh = false } = {}) {
@@ -2918,8 +3139,17 @@
         renderCtxCard(entry);
         positionCtxCard(entry.btn);
       }
-      if (isStatsDrawerOpen && activeStatsEntry === entry && (convId !== statsConvId || Date.now() - statsLastFetch > 4000)) {
-        void loadStatsDetails(entry, { force: false });
+      if (isStatsDrawerOpen && activeStatsEntry === entry) {
+        const nextFp = summaryFingerprint(entry.data?.summary);
+        const isRunning = /RUNNING/i.test(String(entry.data?.summary?.status || ''));
+        const needsDetails =
+          convId !== statsConvId ||
+          !statsDetails ||
+          (nextFp && nextFp !== statsFetchedSummaryFp) ||
+          (isRunning && Date.now() - statsLastFetch > 4000);
+        if (needsDetails) {
+          void loadStatsDetails(entry, { force: false });
+        }
       }
     } finally {
       if (entry.pendingEpoch === epoch) {
@@ -3151,6 +3381,7 @@
     dispose() {
       hidePanel();
       hideCtxCard();
+      onSidebarResizeEnd();
       closeStatsDrawer();
       clearInterval(pollTimer);
       if (syncFrame !== null) {

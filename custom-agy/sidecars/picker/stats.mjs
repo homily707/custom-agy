@@ -1,4 +1,5 @@
 import { requestCacheMetrics, seconds, tokenCount, trajectoryMetrics } from './vendor/metrics.mjs';
+import { classifyRates } from './vendor/rate-quality.mjs';
 
 const parseStamp = value =>
   typeof value === 'string' && /^20\d\d-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value))
@@ -263,10 +264,53 @@ export function buildConversationStats(raw) {
     const streaming = seconds(chat.streamingDuration);
     const modelSec = ttft !== null || streaming !== null ? (ttft ?? 0) + (streaming ?? 0) : null;
     // Output TPS strictly excludes TTFT (uses streamingDuration only).
-    const tps =
+    const rawTps =
       responseTokens > 0 && streaming !== null && streaming > 0
-        ? Math.round((responseTokens / streaming) * 10) / 10
+        ? responseTokens / streaming
         : null;
+    const reasons = [];
+    if (
+      ['outputTokens', 'responseOutputTokens', 'thinkingOutputTokens'].some(
+        key => usage[key] !== undefined && tokenCount(usage[key]) === null
+      ) ||
+      (visible !== null && visible > output) ||
+      (thinking !== null && thinking > output) ||
+      (visible !== null && thinking !== null && visible + thinking > output)
+    ) {
+      reasons.push('token-scope');
+    }
+    const attempts = (Array.isArray(chat.retryInfos) ? chat.retryInfos : []).filter(info => info?.usage);
+    if (
+      attempts.length > 1 &&
+      attempts.some(info =>
+        ['outputTokens', 'responseOutputTokens', 'thinkingOutputTokens'].some(
+          key => tokenCount(info.usage[key]) !== tokenCount(usage[key])
+        )
+      )
+    ) {
+      reasons.push('retry-scope');
+    }
+    const toolOnly =
+      planners.length > 0 &&
+      planners.every(
+        step => step.plannerResponse?.toolCalls?.length > 0 && !String(step.plannerResponse?.response || '').trim()
+      );
+    const basis = visible !== null || thinking !== null ? 'response' : 'all-output';
+    const rateSample = {
+      responseTokens,
+      duration: streaming,
+      ttft,
+      reasons,
+      toolOnly,
+      tps: rawTps,
+      model: chat.modelDisplayName || chat.responseModel || String(chat.model || usage.model || ''),
+      basis,
+      profile: JSON.stringify([
+        usage.apiProvider || '',
+        chat.responseModel || usage.model || chat.model || chat.modelDisplayName || '',
+        basis,
+      ]),
+    };
 
     // Determine timestamps for this step.
     let startMs = parseStamp(chat.chatStartMetadata?.createdAt);
@@ -328,11 +372,24 @@ export function buildConversationStats(raw) {
       ttftSeconds: ttft,
       streamingSeconds: streaming,
       modelSeconds: modelSec,
-      tps,
+      rateSample,
       tools,
       toolEntries,
       responsePreview,
     });
+  }
+
+  // Classify per-step speed samples with the same quality rules as summary.tps.
+  classifyRates(reqItems.map(item => item.rateSample));
+  for (const item of reqItems) {
+    const s = item.rateSample;
+    item.tpsStatus = s.status;
+    item.tpsUnreliable = s.status === 'unreliable';
+    item.tpsReasons = s.reasons;
+    item.tps =
+      s.status === 'ok' && typeof s.tps === 'number' && Number.isFinite(s.tps) && s.tps > 0
+        ? Math.round(s.tps * 10) / 10
+        : null;
   }
 
   // Group requests into turns based on USER_INPUT step indices.
@@ -457,7 +514,7 @@ export function buildConversationStats(raw) {
       turnInput += item.inputTokens;
       turnCached += item.cachedTokens;
       turnOutput += item.outputTokens;
-      if (item.streamingSeconds !== null && item.streamingSeconds > 0 && item.responseTokens > 0) {
+      if (item.tpsStatus === 'ok' && item.streamingSeconds !== null && item.streamingSeconds > 0 && item.responseTokens > 0) {
         turnResponseTokens += item.responseTokens;
         turnStreamingSec += item.streamingSeconds;
       }
@@ -501,6 +558,8 @@ export function buildConversationStats(raw) {
         ttftSeconds: item.ttftSeconds,
         modelSeconds: item.modelSeconds,
         tps: item.tps,
+        tpsStatus: item.tpsStatus,
+        tpsUnreliable: item.tpsUnreliable,
         totalSeconds,
       };
     });
@@ -544,12 +603,18 @@ export function buildConversationStats(raw) {
     });
   }
 
+  const totalTtftSeconds = turns.reduce((acc, t) => acc + (t.ttftSeconds ?? 0), 0);
+  const hasAnyTtft = turns.some(t => t.ttftSeconds !== null);
+  const latestContextTokens = [...turns].reverse().find(t => t.contextTokens !== null)?.contextTokens ?? null;
+
   return {
     summary: {
       ...summary,
       rounds: turns.length || summary.rounds,
       steps: reqItems.length || summary.steps,
       totalSeconds: grandTotalSeconds > 0 ? grandTotalSeconds : summary.modelSeconds,
+      totalTtftSeconds: hasAnyTtft ? totalTtftSeconds : null,
+      latestContextTokens,
     },
     turns,
   };

@@ -149,7 +149,14 @@ function defaultDataDir() {
   );
 }
 
-class QuotaWindowCache {
+function legacyPickerDataDirs() {
+  return [
+    join(homedir(), '.gemini', 'antigravity', 'sidecar_data', 'custom-agy', 'data'),
+    join(homedir(), '.gemini', 'antigravity', 'sidecar_data', 'hover-model-picker', 'data'),
+  ];
+}
+
+export class QuotaWindowCache {
   constructor(dataDir) {
     this.dataDir = dataDir;
     this.loaded = false;
@@ -359,20 +366,30 @@ export class PickerMetricsCollector {
     if (this.estimator.loaded) return;
     if (!this.estimatorSeeded) {
       this.estimatorSeeded = true;
-      const target = this.estimator.filePath();
-      if (target) {
+      const seedIfMissing = async (target, candidates) => {
+        if (!target) return;
         const exists = await stat(target).then(s => s.isFile()).catch(() => false);
-        if (!exists) {
-          const seed = pulseCalibrationPath();
+        if (exists) return;
+        for (const seed of candidates) {
+          if (!seed || seed === target) continue;
           const hasSeed = await stat(seed).then(s => s.isFile()).catch(() => false);
-          if (hasSeed) {
-            try {
-              await mkdir(this.dataDir, { recursive: true });
-              await copyFile(seed, target);
-            } catch {}
-          }
+          if (!hasSeed) continue;
+          try {
+            await mkdir(this.dataDir, { recursive: true });
+            await copyFile(seed, target);
+            return;
+          } catch {}
         }
-      }
+      };
+      const legacyDirs = legacyPickerDataDirs();
+      await seedIfMissing(this.estimator.filePath(), [
+        ...legacyDirs.map(d => join(d, 'quota-calibration-v1.json')),
+        pulseCalibrationPath(),
+      ]);
+      await seedIfMissing(
+        this.windowCache.filePath(),
+        legacyDirs.map(d => join(d, WINDOW_CACHE_FILE))
+      );
     }
     await Promise.all([this.estimator.load(), this.windowCache.load()]);
   }
