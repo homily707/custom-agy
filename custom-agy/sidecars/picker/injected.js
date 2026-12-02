@@ -1467,6 +1467,269 @@
       color: var(--hmp-muted);
       opacity: 0.65;
     }
+    .phase-story {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 3px;
+    }
+    .phase-arrow {
+      color: var(--hmp-muted);
+      font-size: 10px;
+      opacity: 0.6;
+    }
+    .phase-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 11px;
+      line-height: 16px;
+      background: var(--hmp-control);
+      border: 1px solid var(--hmp-sep);
+      color: var(--hmp-fg);
+      white-space: nowrap;
+    }
+    .phase-chip i,
+    .step-phase-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--hmp-muted);
+      flex: none;
+    }
+    .phase-chip[data-phase="explore"] i,
+    .step-phase-dot[data-phase="explore"] { background: var(--hmp-success); }
+    .phase-chip[data-phase="edit"] i,
+    .step-phase-dot[data-phase="edit"] { background: var(--hmp-warning); }
+    .phase-chip[data-phase="verify"] i,
+    .step-phase-dot[data-phase="verify"] { background: var(--hmp-accent); }
+    .phase-chip[data-phase="git"] i,
+    .step-phase-dot[data-phase="git"] { background: #38bdf8; }
+    .phase-chip[data-phase="exec"] i,
+    .step-phase-dot[data-phase="exec"] { background: #a78bfa; }
+    .phase-more {
+      font-size: 10.5px;
+      color: var(--hmp-muted);
+      padding-left: 2px;
+    }
+    .turn-subbar-row td {
+      padding: 5px 10px !important;
+      background: color-mix(in srgb, var(--hmp-control) 75%, transparent);
+      border-bottom: 1px solid var(--hmp-sep);
+    }
+    .turn-subbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+    .view-tabs {
+      display: inline-flex;
+      gap: 3px;
+      background: var(--hmp-track);
+      padding: 2px;
+      border-radius: 6px;
+    }
+    .view-tab {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--hmp-muted);
+      padding: 2px 8px;
+      border-radius: 4px;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .view-tab:hover {
+      color: var(--hmp-fg);
+    }
+    .view-tab.active {
+      background: var(--hmp-pill-active);
+      color: var(--hmp-fg);
+      font-weight: 550;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+    }
+    .turn-tags {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .turn-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 500;
+      background: var(--hmp-control);
+      color: var(--hmp-label);
+      white-space: nowrap;
+    }
+    .turn-tag[data-kind="loop"] {
+      color: var(--hmp-warning);
+      background: color-mix(in srgb, var(--hmp-warning) 14%, transparent);
+    }
+    .turn-tag[data-kind="ctx-spike"] {
+      color: var(--hmp-danger);
+      background: color-mix(in srgb, var(--hmp-danger) 14%, transparent);
+    }
+    .turn-tag[data-kind="cache-drop"] {
+      color: var(--hmp-warning);
+      background: color-mix(in srgb, var(--hmp-warning) 12%, transparent);
+    }
+    .step-row {
+      cursor: pointer;
+    }
+    .step-row.is-step-open {
+      background: var(--hmp-selected);
+    }
+    .ctx-delta {
+      display: inline-block;
+      margin-left: 4px;
+      font-size: 10px;
+      color: var(--hmp-muted);
+      font-weight: 400;
+    }
+    .ctx-delta.spike {
+      color: var(--hmp-warning);
+      font-weight: 600;
+    }
+    .slow-badge {
+      display: inline-block;
+      margin-right: 4px;
+      padding: 0 4px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--hmp-warning);
+      background: color-mix(in srgb, var(--hmp-warning) 16%, transparent);
+    }
+    .step-detail-row td {
+      padding: 0 !important;
+      background: color-mix(in srgb, var(--hmp-control) 85%, transparent);
+      border-bottom: 1px solid var(--hmp-sep);
+    }
+    .step-detail-box {
+      padding: 8px 12px 9px 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11.5px;
+    }
+    .step-detail-meta {
+      font-size: 11px;
+      color: var(--hmp-muted);
+    }
+    .step-detail-items {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .step-detail-item {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .step-detail-intent {
+      color: var(--hmp-fg);
+      font-weight: 500;
+    }
+    .step-detail-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 10.5px;
+      color: var(--hmp-label);
+      background: var(--hmp-track);
+      padding: 1px 6px;
+      border-radius: 4px;
+      word-break: break-all;
+    }
+    .step-detail-resp {
+      color: var(--hmp-label);
+      line-height: 1.45;
+    }
+    .step-detail-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      font-size: 11px;
+      color: var(--hmp-muted);
+      padding-top: 4px;
+      border-top: 1px dashed var(--hmp-sep);
+    }
+    .step-detail-metrics strong {
+      color: var(--hmp-fg);
+      font-weight: 600;
+    }
+    .files-panel-row td {
+      padding: 8px 12px !important;
+      background: color-mix(in srgb, var(--hmp-control) 45%, transparent);
+    }
+    .files-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .file-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--hmp-bg);
+      border: 1px solid var(--hmp-sep);
+    }
+    .file-info {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .file-name {
+      font-weight: 600;
+      color: var(--hmp-fg);
+      white-space: nowrap;
+      flex: none;
+    }
+    .file-path {
+      font-size: 10.5px;
+      color: var(--hmp-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .file-badges {
+      display: inline-flex;
+      gap: 4px;
+      flex: none;
+    }
+    .file-badge {
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 550;
+      white-space: nowrap;
+    }
+    .file-badge[data-op="edit"] {
+      color: var(--hmp-warning);
+      background: color-mix(in srgb, var(--hmp-warning) 15%, transparent);
+    }
+    .file-badge[data-op="write"] {
+      color: var(--hmp-accent);
+      background: color-mix(in srgb, var(--hmp-accent) 15%, transparent);
+    }
+    .file-badge[data-op="read"] {
+      color: var(--hmp-success);
+      background: color-mix(in srgb, var(--hmp-success) 15%, transparent);
+    }
   `;
 
   // --- Model Picker DOM ----------------------------------------------------
@@ -2752,7 +3015,16 @@
   let statsFetchedSummaryFp = '';
   let lastStatsRenderKey = '';
   const expandedTurns = new Set();
+  const expandedSteps = new Set(); // `${turnIndex}:${stepIndex}`
+  const turnViewMode = new Map(); // turnIndex -> 'timeline' | 'files'
   let expandedInitConvId = null;
+
+  function formatSignedDelta(delta) {
+    if (typeof delta !== 'number' || !Number.isFinite(delta)) return '';
+    if (Math.abs(delta) < 500) return '';
+    const sign = delta > 0 ? '+' : '-';
+    return `${sign}${compact(Math.abs(delta))}`;
+  }
 
   function summaryFingerprint(summary) {
     if (!summary || typeof summary !== 'object') return '';
@@ -2856,6 +3128,8 @@
       expandedInitConvId = statsConvId;
       justInitializedConv = true;
       expandedTurns.clear();
+      expandedSteps.clear();
+      turnViewMode.clear();
       const latestTurn = turns[turns.length - 1];
       if (latestTurn && latestTurn.steps?.length) {
         expandedTurns.add(latestTurn.index);
@@ -2876,6 +3150,8 @@
       lastTurn?.outputTokens ?? null,
       lastTurn?.totalSeconds ?? null,
       [...expandedTurns].sort((a, b) => a - b),
+      [...expandedSteps].sort(),
+      [...turnViewMode.entries()].sort((a, b) => a[0] - b[0]),
     ]);
 
     if (sortBtn) {
@@ -2935,6 +3211,7 @@
     footCount.textContent = `${turns.length} 轮 · ${totalStepCount} 步`;
 
     const tight = !isStatsExpanded;
+    const visibleColSpan = tight ? 6 : 10;
     const orderedTurns = statsOrderDesc ? [...turns].reverse() : turns;
     const latestTurnIndex = turns[turns.length - 1]?.index ?? null;
     let latestTurnRowEl = null;
@@ -2950,9 +3227,16 @@
     for (const turn of orderedTurns) {
       const hasSteps = Array.isArray(turn.steps) && turn.steps.length > 0;
       const isExp = hasSteps && expandedTurns.has(turn.index);
+      const phases = Array.isArray(turn.phases) ? turn.phases : [];
+      const tags = Array.isArray(turn.tags) ? turn.tags : [];
+      const touchedFiles = Array.isArray(turn.touchedFiles) ? turn.touchedFiles : [];
+
       const tr = document.createElement('tr');
       tr.className = 'turn-row' + (isExp ? ' is-expanded' : '');
-      tr.title = `${turn.trigger || `第 ${turn.index} 轮`} | 首 token: ${formatDuration(turn.ttftSeconds)} | 模型用时: ${formatDuration(turn.modelSeconds)}`;
+      const toolsSummary = Array.isArray(turn.toolCounts) && turn.toolCounts.length
+        ? ` | 工具: ${turn.toolCounts.map(t => `${t.name}×${t.count}`).join(', ')}`
+        : '';
+      tr.title = `${turn.trigger || `第 ${turn.index} 轮`}${toolsSummary} | 首 token: ${formatDuration(turn.ttftSeconds)} | 模型用时: ${formatDuration(turn.modelSeconds)}`;
       if (turn.index === latestTurnIndex) latestTurnRowEl = tr;
 
       // Col 1: Turn / Step
@@ -2972,7 +3256,8 @@
       timeInline.textContent = shortStamp ? ` · ${shortStamp}` : '';
       const timeSub = document.createElement('span');
       timeSub.className = 'turn-sub';
-      timeSub.textContent = `${turn.stepCount || 0} 步${turn.startedAt ? ` · ${formatTimeOnly(turn.startedAt)}` : ''}`;
+      const tagHint = tags.length ? ` · ${tags[0].label}` : '';
+      timeSub.textContent = `${turn.stepCount || 0} 步${turn.startedAt ? ` · ${formatTimeOnly(turn.startedAt)}` : ''}${tagHint}`;
       labelWrap.append(lbl, timeInline, timeSub);
       turnCell.append(chev, labelWrap);
       tdTurn.appendChild(turnCell);
@@ -2986,30 +3271,37 @@
       trigDiv.title = turn.trigger || '';
       tdTrig.appendChild(trigDiv);
 
-      // Col 3 (wide): Execution Content
+      // Col 3 (wide): Phase Storyline (or direct Q&A preview)
       const tdContent = document.createElement('td');
       tdContent.className = 'col-wide content-cell';
-      if (Array.isArray(turn.toolCounts) && turn.toolCounts.length) {
-        const pills = document.createElement('div');
-        pills.className = 'tool-pills';
-        const shown = turn.toolCounts.slice(0, 3);
-        for (const tc of shown) {
-          const p = document.createElement('span');
-          p.className = 'tool-pill';
-          p.setAttribute('data-tone', toolBadgeTone(tc.name));
+      const isSimpleReply = phases.length === 1 && phases[0].kind === 'reply';
+      if (phases.length && !isSimpleReply) {
+        const story = document.createElement('div');
+        story.className = 'phase-story';
+        const shownPhases = phases.slice(0, 5);
+        shownPhases.forEach((ph, idx) => {
+          if (idx > 0) {
+            const arr = document.createElement('span');
+            arr.className = 'phase-arrow';
+            arr.textContent = '→';
+            story.appendChild(arr);
+          }
+          const chip = document.createElement('span');
+          chip.className = 'phase-chip';
+          chip.setAttribute('data-phase', ph.kind);
           const dot = document.createElement('i');
           const txt = document.createElement('span');
-          txt.textContent = `${tc.name} ×${tc.count}`;
-          p.append(dot, txt);
-          pills.appendChild(p);
-        }
-        if (turn.toolCounts.length > 3) {
+          txt.textContent = ph.count > 1 ? `${ph.label}×${ph.count}` : ph.label;
+          chip.append(dot, txt);
+          story.appendChild(chip);
+        });
+        if (phases.length > 5) {
           const more = document.createElement('span');
-          more.className = 'tool-pill';
-          more.textContent = `其他 ${turn.toolCounts.length - 3} 项`;
-          pills.appendChild(more);
+          more.className = 'phase-more';
+          more.textContent = `+${phases.length - 5}`;
+          story.appendChild(more);
         }
-        tdContent.appendChild(pills);
+        tdContent.appendChild(story);
       } else {
         const respDiv = document.createElement('div');
         respDiv.className = 'cell-truncate';
@@ -3041,63 +3333,275 @@
       tbody.appendChild(tr);
 
       if (isExp) {
-        for (const step of turn.steps) {
-          const sr = document.createElement('tr');
-          sr.className = 'step-row';
-          const stepTitle = step.actionTitle || step.actionLabel || '';
-          sr.title = `${stepTitle} | 首 token: ${formatDuration(step.ttftSeconds)} | 模型用时: ${formatDuration(step.modelSeconds)}`;
+        const mode = touchedFiles.length ? (turnViewMode.get(turn.index) || 'timeline') : 'timeline';
 
-          const tdStep = document.createElement('td');
-          const stepCell = document.createElement('div');
-          stepCell.className = 'step-cell';
-          const sLbl = document.createElement('span');
-          sLbl.textContent = `第 ${step.index} 步`;
-          stepCell.appendChild(sLbl);
-          if (step.cacheMiss) {
-            const miss = document.createElement('span');
-            miss.className = 'step-miss';
-            miss.textContent = tight ? '未命中' : '缓存未命中';
-            stepCell.appendChild(miss);
-          } else if (step.tools?.length) {
-            const nTag = document.createElement('span');
-            nTag.className = 'step-narrow-tag';
-            nTag.textContent = step.tools[0];
-            nTag.title = stepTitle;
-            stepCell.appendChild(nTag);
+        // Turn sub-bar: Timeline | Touched Files switcher + pattern tags
+        if (touchedFiles.length > 0 || tags.length > 0) {
+          const subTr = document.createElement('tr');
+          subTr.className = 'turn-subbar-row';
+          const subTd = document.createElement('td');
+          subTd.colSpan = visibleColSpan;
+          const bar = document.createElement('div');
+          bar.className = 'turn-subbar';
+
+          const tabs = document.createElement('div');
+          tabs.className = 'view-tabs';
+          const mkTab = (tabMode, text) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'view-tab' + (mode === tabMode ? ' active' : '');
+            b.textContent = text;
+            b.addEventListener('click', e => {
+              e.stopPropagation();
+              turnViewMode.set(turn.index, tabMode);
+              renderStatsDrawer({ forceRender: true });
+            });
+            return b;
+          };
+          tabs.appendChild(mkTab('timeline', `时间线 (${turn.steps.length})`));
+          if (touchedFiles.length > 0) {
+            tabs.appendChild(mkTab('files', `涉及文件 (${touchedFiles.length})`));
           }
-          tdStep.appendChild(stepCell);
+          bar.appendChild(tabs);
 
-          const tdSTrig = document.createElement('td');
-          tdSTrig.className = 'col-wide';
-          tdSTrig.style.color = 'var(--hmp-muted)';
-          tdSTrig.textContent = formatStampShort(step.startedAt, true) || '—';
+          if (tags.length > 0) {
+            const tagWrap = document.createElement('div');
+            tagWrap.className = 'turn-tags';
+            for (const tg of tags) {
+              const el = document.createElement('span');
+              el.className = 'turn-tag';
+              el.setAttribute('data-kind', tg.kind);
+              el.textContent = tg.label;
+              tagWrap.appendChild(el);
+            }
+            bar.appendChild(tagWrap);
+          }
 
-          const tdSContent = document.createElement('td');
-          tdSContent.className = 'col-wide content-cell';
-          const actTag = document.createElement('span');
-          actTag.className = 'step-action-tag';
-          actTag.setAttribute('data-tone', step.tools?.length ? toolBadgeTone(step.tools[0]) : 'neutral');
-          actTag.textContent = step.actionLabel || '—';
-          actTag.title = stepTitle;
-          tdSContent.appendChild(actTag);
+          subTd.appendChild(bar);
+          subTr.appendChild(subTd);
+          tbody.appendChild(subTr);
+        }
 
-          const tpsCell = step.tpsUnreliable
-            ? mkNum('—', 'tps-unreliable', '短工具调用窗口，速度样本不稳定，已从均值排除')
-            : mkNum(formatTps(step.tps, tight));
+        if (mode === 'files') {
+          const fTr = document.createElement('tr');
+          fTr.className = 'files-panel-row';
+          const fTd = document.createElement('td');
+          fTd.colSpan = visibleColSpan;
+          const list = document.createElement('div');
+          list.className = 'files-list';
+          for (const f of touchedFiles) {
+            const item = document.createElement('div');
+            item.className = 'file-item';
+            item.title = f.path;
+            const info = document.createElement('div');
+            info.className = 'file-info';
+            const nameEl = document.createElement('span');
+            nameEl.className = 'file-name';
+            nameEl.textContent = f.name;
+            const pathEl = document.createElement('span');
+            pathEl.className = 'file-path';
+            pathEl.textContent = f.path !== f.name ? f.path : '';
+            info.append(nameEl, pathEl);
 
-          sr.append(
-            tdStep,
-            tdSTrig,
-            tdSContent,
-            mkNum(compact(step.contextTokens)),
-            mkNum(compact(step.outputTokens)),
-            mkNum(formatHitPct(step.cacheHitRate, tight ? 1 : 2)),
-            mkNum(formatDuration(step.ttftSeconds), 'col-wide'),
-            mkNum(formatDuration(step.modelSeconds), 'col-wide'),
-            tpsCell,
-            mkNum(formatDuration(step.totalSeconds, tight))
-          );
-          tbody.appendChild(sr);
+            const badges = document.createElement('div');
+            badges.className = 'file-badges';
+            if (f.writes > 0) {
+              const b = document.createElement('span');
+              b.className = 'file-badge';
+              b.setAttribute('data-op', 'write');
+              b.textContent = f.writes > 1 ? `写 ×${f.writes}` : '新建/写';
+              badges.appendChild(b);
+            }
+            if (f.edits > 0) {
+              const b = document.createElement('span');
+              b.className = 'file-badge';
+              b.setAttribute('data-op', 'edit');
+              b.textContent = `改 ×${f.edits}`;
+              badges.appendChild(b);
+            }
+            if (f.reads > 0) {
+              const b = document.createElement('span');
+              b.className = 'file-badge';
+              b.setAttribute('data-op', 'read');
+              b.textContent = `读 ×${f.reads}`;
+              badges.appendChild(b);
+            }
+            item.append(info, badges);
+            list.appendChild(item);
+          }
+          fTd.appendChild(list);
+          fTr.appendChild(fTd);
+          tbody.appendChild(fTr);
+        } else {
+          for (const step of turn.steps) {
+            const stepKey = `${turn.index}:${step.index}`;
+            const isStepOpen = expandedSteps.has(stepKey);
+            const sr = document.createElement('tr');
+            sr.className = 'step-row' + (isStepOpen ? ' is-step-open' : '');
+            const stepTitle = step.actionTitle || step.actionLabel || '';
+            sr.title = `${stepTitle} | 点击展开步骤详情`;
+
+            const tdStep = document.createElement('td');
+            const stepCell = document.createElement('div');
+            stepCell.className = 'step-cell';
+            const pDot = document.createElement('i');
+            pDot.className = 'step-phase-dot';
+            pDot.setAttribute('data-phase', step.phase || 'exec');
+            pDot.title = step.phaseLabel || '';
+            const sLbl = document.createElement('span');
+            sLbl.textContent = `第 ${step.index} 步`;
+            stepCell.append(pDot, sLbl);
+            if (step.cacheMiss) {
+              const miss = document.createElement('span');
+              miss.className = 'step-miss';
+              miss.textContent = tight ? '未命中' : '缓存未命中';
+              stepCell.appendChild(miss);
+            } else if (step.tools?.length) {
+              const nTag = document.createElement('span');
+              nTag.className = 'step-narrow-tag';
+              nTag.textContent = step.tools[0];
+              nTag.title = stepTitle;
+              stepCell.appendChild(nTag);
+            }
+            tdStep.appendChild(stepCell);
+
+            const tdSTrig = document.createElement('td');
+            tdSTrig.className = 'col-wide';
+            tdSTrig.style.color = 'var(--hmp-muted)';
+            tdSTrig.textContent = formatStampShort(step.startedAt, true) || '—';
+
+            const tdSContent = document.createElement('td');
+            tdSContent.className = 'col-wide content-cell';
+            const actTag = document.createElement('span');
+            actTag.className = 'step-action-tag';
+            actTag.setAttribute('data-tone', step.tools?.length ? toolBadgeTone(step.tools[0]) : 'neutral');
+            actTag.textContent = step.actionLabel || '—';
+            actTag.title = stepTitle;
+            tdSContent.appendChild(actTag);
+
+            // Context cell with inline +ΔK delta badge
+            const tdCtx = document.createElement('td');
+            tdCtx.className = 'num';
+            const ctxWrap = document.createElement('span');
+            ctxWrap.textContent = compact(step.contextTokens);
+            tdCtx.appendChild(ctxWrap);
+            const deltaText = formatSignedDelta(step.contextDelta);
+            if (deltaText) {
+              const dEl = document.createElement('span');
+              dEl.className = 'ctx-delta' + (step.contextSpike ? ' spike' : '');
+              dEl.textContent = deltaText;
+              dEl.title = `相对上一步上下文变化 ${deltaText}`;
+              tdCtx.appendChild(dEl);
+            }
+
+            const tpsCell = step.tpsUnreliable
+              ? mkNum('—', 'tps-unreliable', '短工具调用窗口，速度样本不稳定，已从均值排除')
+              : mkNum(formatTps(step.tps, tight));
+
+            const tdTotal = document.createElement('td');
+            tdTotal.className = 'num';
+            if (step.isSlowest) {
+              const slowEl = document.createElement('span');
+              slowEl.className = 'slow-badge';
+              slowEl.textContent = '慢';
+              slowEl.title = '本轮最慢步骤';
+              tdTotal.appendChild(slowEl);
+            }
+            tdTotal.appendChild(document.createTextNode(formatDuration(step.totalSeconds, tight)));
+
+            sr.append(
+              tdStep,
+              tdSTrig,
+              tdSContent,
+              tdCtx,
+              mkNum(compact(step.outputTokens)),
+              mkNum(formatHitPct(step.cacheHitRate, tight ? 1 : 2)),
+              mkNum(formatDuration(step.ttftSeconds), 'col-wide'),
+              mkNum(formatDuration(step.modelSeconds), 'col-wide'),
+              tpsCell,
+              tdTotal
+            );
+
+            sr.addEventListener('click', e => {
+              e.stopPropagation();
+              if (expandedSteps.has(stepKey)) expandedSteps.delete(stepKey);
+              else expandedSteps.add(stepKey);
+              renderStatsDrawer({ forceRender: true });
+            });
+            tbody.appendChild(sr);
+
+            // Inline Step Micro-Inspector row
+            if (isStepOpen) {
+              const dTr = document.createElement('tr');
+              dTr.className = 'step-detail-row';
+              const dTd = document.createElement('td');
+              dTd.colSpan = visibleColSpan;
+              const box = document.createElement('div');
+              box.className = 'step-detail-box';
+
+              const metaRow = document.createElement('div');
+              metaRow.className = 'step-detail-meta';
+              const metaParts = [
+                step.phaseLabel ? `阶段: ${step.phaseLabel}` : '',
+                step.model ? `模型: ${step.model}` : '',
+                step.startedAt ? formatStampShort(step.startedAt, true) : '',
+              ].filter(Boolean);
+              metaRow.textContent = metaParts.join(' · ');
+              box.appendChild(metaRow);
+
+              const items = Array.isArray(step.detailItems) ? step.detailItems : [];
+              if (items.length) {
+                const list = document.createElement('div');
+                list.className = 'step-detail-items';
+                for (const it of items) {
+                  const row = document.createElement('div');
+                  row.className = 'step-detail-item';
+                  const tag = document.createElement('span');
+                  tag.className = 'tool-pill';
+                  tag.setAttribute('data-tone', toolBadgeTone(it.tool));
+                  const dot = document.createElement('i');
+                  const nm = document.createElement('span');
+                  nm.textContent = it.tool;
+                  tag.append(dot, nm);
+                  row.appendChild(tag);
+                  if (it.intent) {
+                    const intentEl = document.createElement('span');
+                    intentEl.className = 'step-detail-intent';
+                    intentEl.textContent = it.intent;
+                    row.appendChild(intentEl);
+                  }
+                  if (it.target && it.target !== it.intent) {
+                    const tgtEl = document.createElement('code');
+                    tgtEl.className = 'step-detail-code';
+                    tgtEl.textContent = it.target;
+                    row.appendChild(tgtEl);
+                  }
+                  list.appendChild(row);
+                }
+                box.appendChild(list);
+              } else if (step.responsePreview) {
+                const resp = document.createElement('div');
+                resp.className = 'step-detail-resp';
+                resp.textContent = step.responsePreview;
+                box.appendChild(resp);
+              }
+
+              const metricsRow = document.createElement('div');
+              metricsRow.className = 'step-detail-metrics';
+              metricsRow.innerHTML = [
+                `<span>首 token <strong>${formatDuration(step.ttftSeconds)}</strong></span>`,
+                `<span>流式生成 <strong>${formatDuration(step.streamingSeconds)}</strong></span>`,
+                `<span>模型总计 <strong>${formatDuration(step.modelSeconds)}</strong></span>`,
+                `<span>总用时 <strong>${formatDuration(step.totalSeconds)}</strong></span>`,
+                deltaText ? `<span>上下文变化 <strong>${deltaText}</strong></span>` : '',
+              ].filter(Boolean).join('');
+              box.appendChild(metricsRow);
+
+              dTd.appendChild(box);
+              dTr.appendChild(dTd);
+              tbody.appendChild(dTr);
+            }
+          }
         }
       }
     }

@@ -39,9 +39,142 @@ function shortToolName(raw) {
   return aliases[name] || name.slice(0, 24);
 }
 
+const INTENT_ARG_KEYS = ['intent', 'explanation', 'Description', 'description', 'toolSummary', 'Action'];
 const PATH_ARG_KEYS = ['Path', 'TargetFile', 'AbsolutePath', 'FilePath', 'DirectoryPath', 'SearchPath', 'path', 'file', 'uri', 'absolutePathUri'];
 const CMD_ARG_KEYS = ['CommandLine', 'commandLine', 'command', 'cmd'];
-const TEXT_ARG_KEYS = ['Query', 'query', 'Pattern', 'pattern', 'focus', 'Role', 'toolSummary', 'Url', 'url', 'Description', 'Action', 'Prompt'];
+const TEXT_ARG_KEYS = ['Query', 'query', 'Pattern', 'pattern', 'focus', 'Role', 'Url', 'url', 'Prompt'];
+
+const EXPLORE_TOOLS = new Set(['read', 'glob', 'grep', 'ls', 'web', 'browse']);
+const EDIT_TOOLS = new Set(['edit', 'write']);
+
+const PHASE_LABELS = {
+  explore: '探索',
+  edit: '修改',
+  verify: '验证',
+  git: 'Git',
+  exec: '执行',
+  reply: '回复',
+};
+
+const SETUP_BINS = new Set(['export', 'cd', 'set', 'unset', 'true', 'false', 'source', '.']);
+const READONLY_BINS = new Set([
+  'ls', 'll', 'la', 'cat', 'head', 'tail', 'less', 'more', 'wc', 'file', 'stat', 'tree',
+  'find', 'fd', 'rg', 'grep', 'egrep', 'fgrep', 'ag', 'ack', 'awk', 'cut', 'sort', 'uniq',
+  'tr', 'jq', 'yq', 'pwd', 'which', 'whereis', 'type', 'env', 'printenv', 'echo', 'printf',
+  'uname', 'whoami', 'id', 'df', 'du', 'ps', 'lsof', 'readlink', 'realpath', 'basename', 'dirname',
+]);
+const FILE_MUTATE_BINS = new Set(['mv', 'cp', 'rm', 'mkdir', 'rmdir', 'touch', 'ln', 'chmod', 'chown', 'tee']);
+const VERIFY_BINS = new Set([
+  'pytest', 'vitest', 'jest', 'mocha', 'ava', 'tap', 'tsc', 'eslint', 'biome',
+  'ruff', 'flake8', 'mypy', 'pyright', 'golangci-lint', 'shellcheck', 'phpunit', 'rspec',
+]);
+const GIT_READONLY_SUB = new Set([
+  'status', 'log', 'diff', 'show', 'branch', 'remote', 'rev-parse', 'describe', 'ls-files', 'blame', 'shortlog', 'reflog',
+]);
+const GIT_MUTATE_SUB = new Set([
+  'add', 'commit', 'push', 'pull', 'fetch', 'checkout', 'switch', 'merge', 'rebase',
+  'cherry-pick', 'reset', 'revert', 'stash', 'tag', 'mv', 'rm', 'clone', 'init', 'restore',
+]);
+
+function stripLeadingWrappers(segment) {
+  let s = segment.trim();
+  for (let i = 0; i < 6; i++) {
+    const envMatch = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+/.exec(s);
+    if (envMatch) { s = s.slice(envMatch[0].length).trim(); continue; }
+    const wrapMatch = /^(?:sudo|time|env|nohup|nice)(?:\s+-[A-Za-z]+)*\s+/.exec(s);
+    if (wrapMatch) { s = s.slice(wrapMatch[0].length).trim(); continue; }
+    break;
+  }
+  return s;
+}
+
+function classifySingleShellSegment(rawSegment) {
+  const pipeFirst = rawSegment.split(/\|(?!\|)/)[0] || '';
+  const s = stripLeadingWrappers(pipeFirst);
+  if (!s) return null;
+
+  const tokens = s.split(/\s+/);
+  let bin = (tokens[0] || '').replace(/^["']|["']$/g, '');
+  if (bin.includes('/')) bin = bin.split('/').pop();
+  bin = bin.toLowerCase();
+  const sub = (tokens[1] || '').toLowerCase();
+  const arg2 = (tokens[2] || '').toLowerCase();
+
+  if (!bin || SETUP_BINS.has(bin)) return null;
+
+  if (bin === 'git') {
+    let idx = 1;
+    while (idx < tokens.length && tokens[idx].startsWith('-')) {
+      idx += ['-C', '-c', '--git-dir', '--work-tree'].includes(tokens[idx]) ? 2 : 1;
+    }
+    const gitSub = (tokens[idx] || '').toLowerCase();
+    if (GIT_READONLY_SUB.has(gitSub)) return 'explore';
+    if (GIT_MUTATE_SUB.has(gitSub)) return 'git';
+    return 'exec';
+  }
+
+  if (VERIFY_BINS.has(bin)) return 'verify';
+
+  if (bin === 'node' || bin === 'deno' || bin === 'bun') {
+    if (tokens.some(t => t === '--test' || t === '--check' || t === '-c') || sub === 'test' || sub === 'check') {
+      return 'verify';
+    }
+    return 'exec';
+  }
+
+  if (bin === 'npm' || bin === 'pnpm' || bin === 'yarn') {
+    if (['test', 't', 'build', 'lint', 'check', 'typecheck', 'verify'].includes(sub)) return 'verify';
+    if (sub === 'run' && /^(?:test|build|lint|check|typecheck|verify)(?:[:_-].*)?$/.test(arg2)) return 'verify';
+    return 'exec';
+  }
+
+  if (bin === 'go' && ['test', 'vet', 'build'].includes(sub)) return 'verify';
+  if (bin === 'cargo' && ['test', 'check', 'build', 'clippy'].includes(sub)) return 'verify';
+  if ((bin === 'mvn' || bin === 'gradle' || bin === 'gradlew') && ['test', 'check', 'build', 'verify'].includes(sub)) return 'verify';
+  if (bin === 'make' && ['test', 'check', 'build', 'lint'].includes(sub)) return 'verify';
+  if ((bin === 'python' || bin === 'python3') && sub === '-m' && ['pytest', 'unittest', 'py_compile', 'mypy', 'flake8'].includes(arg2)) return 'verify';
+  if (bin === 'prettier' && tokens.includes('--check')) return 'verify';
+
+  if (bin === 'helm') {
+    if (['template', 'lint', 'diff'].includes(sub)) return 'verify';
+    if (['list', 'ls', 'status', 'get', 'show', 'search', 'history'].includes(sub)) return 'explore';
+    return 'exec';
+  }
+  if (bin === 'kubectl') {
+    if (['get', 'describe', 'logs', 'top', 'explain', 'api-resources'].includes(sub)) return 'explore';
+    return 'exec';
+  }
+  if (bin === 'docker') {
+    if (['ps', 'logs', 'images', 'inspect', 'stats', 'info', 'version'].includes(sub)) return 'explore';
+    return 'exec';
+  }
+
+  if (bin === 'sed') {
+    return /(?:^|\s)-i(?:\s|$|['"])/.test(s) ? 'edit' : 'explore';
+  }
+  if (bin === 'command' && sub === '-v') return 'explore';
+  if (FILE_MUTATE_BINS.has(bin)) return 'edit';
+  if (READONLY_BINS.has(bin)) return 'explore';
+
+  return 'exec';
+}
+
+export function classifyBashCommand(cmd) {
+  if (typeof cmd !== 'string' || !cmd.trim()) return 'exec';
+  const segments = cmd.split(/&&|\|\||;|\r?\n/);
+  const kinds = [];
+  for (const seg of segments) {
+    const k = classifySingleShellSegment(seg);
+    if (k) kinds.push(k);
+  }
+  if (!kinds.length) return 'exec';
+  if (kinds.includes('git')) return 'git';
+  if (kinds.includes('verify')) return 'verify';
+  if (kinds.includes('edit')) return 'edit';
+  if (kinds.includes('exec')) return 'exec';
+  if (kinds.every(k => k === 'explore')) return 'explore';
+  return 'exec';
+}
 
 function formatPathShort(raw) {
   let s = String(raw || '').trim();
@@ -75,7 +208,6 @@ function extractArgField(rawArgs, keys) {
       return '';
     }
   } catch {
-    // Truncated JSON snippet fallback: extract first matching string field value.
     for (const k of keys) {
       const re = new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`);
       const m = re.exec(rawArgs);
@@ -89,36 +221,47 @@ function extractArgField(rawArgs, keys) {
 }
 
 function extractToolSummary(name, rawArgs, stepFallback = '') {
+  const intentRaw = extractArgField(rawArgs, INTENT_ARG_KEYS);
   const pathVal = extractArgField(rawArgs, PATH_ARG_KEYS);
-  if (pathVal) {
-    const full = pathVal.replace(/^file:\/\//i, '');
-    return {
-      short: cleanSnippet(formatPathShort(pathVal), 36),
-      full: cleanSnippet(full, 160),
-    };
-  }
   const cmdVal = extractArgField(rawArgs, CMD_ARG_KEYS);
-  if (cmdVal) {
-    return {
-      short: cleanSnippet(cmdVal, 36),
-      full: cleanSnippet(cmdVal, 160),
-    };
-  }
   const textVal = extractArgField(rawArgs, TEXT_ARG_KEYS);
-  if (textVal) {
-    return {
-      short: cleanSnippet(textVal, 36),
-      full: cleanSnippet(textVal, 160),
-    };
+
+  const intent = intentRaw ? cleanSnippet(intentRaw, 44) : '';
+  let filePath = '';
+  let fileName = '';
+  if (pathVal) {
+    filePath = pathVal.replace(/^file:\/\//i, '');
+    fileName = formatPathShort(pathVal);
+  } else if (stepFallback && (/^file:\/\//i.test(stepFallback) || /^\/[\w.-]/.test(stepFallback))) {
+    filePath = stepFallback.replace(/^file:\/\//i, '');
+    fileName = formatPathShort(stepFallback);
   }
-  if (stepFallback) {
-    const isPath = /^file:\/\//i.test(stepFallback) || /^\/[\w.-]/.test(stepFallback);
-    return {
-      short: cleanSnippet(isPath ? formatPathShort(stepFallback) : stepFallback, 36),
-      full: cleanSnippet(stepFallback.replace(/^file:\/\//i, ''), 160),
-    };
-  }
-  return { short: '', full: '' };
+
+  const cmd = cmdVal || (!filePath && stepFallback ? stepFallback : '');
+  const shortTarget = fileName
+    ? cleanSnippet(fileName, 32)
+    : cmd
+      ? cleanSnippet(cmd, 36)
+      : textVal
+        ? cleanSnippet(textVal, 36)
+        : '';
+  const fullTarget = filePath
+    ? cleanSnippet(filePath, 160)
+    : cmd
+      ? cleanSnippet(cmd, 180)
+      : textVal
+        ? cleanSnippet(textVal, 160)
+        : '';
+
+  return {
+    intent,
+    short: intent || shortTarget,
+    target: shortTarget,
+    full: fullTarget || intent,
+    filePath,
+    fileName,
+    cmd: cmd ? cleanSnippet(cmd, 180) : '',
+  };
 }
 
 function formatToolAction(toolEntries) {
@@ -127,8 +270,16 @@ function formatToolAction(toolEntries) {
   const fullParts = [];
   const seenShort = new Set();
   for (const entry of toolEntries) {
-    const sLabel = entry.short ? `${entry.name} · ${entry.short}` : entry.name;
-    const fLabel = entry.full ? `${entry.name} · ${entry.full}` : entry.name;
+    const sLabel = entry.intent
+      ? entry.intent
+      : entry.target
+        ? `${entry.name} · ${entry.target}`
+        : entry.name;
+    const fLabel = entry.intent && entry.full && entry.full !== entry.intent
+      ? `${entry.name} · ${entry.intent} (${entry.full})`
+      : entry.full
+        ? `${entry.name} · ${entry.full}`
+        : entry.name;
     if (!seenShort.has(sLabel)) {
       seenShort.add(sLabel);
       shortParts.push(sLabel);
@@ -142,6 +293,26 @@ function formatToolAction(toolEntries) {
       : `${primary} +${shortParts.length - 1}`;
   const actionTitle = fullParts.slice(0, 6).join(' ; ') + (fullParts.length > 6 ? ` (+${fullParts.length - 6})` : '');
   return { actionLabel, actionTitle };
+}
+
+function classifyStepPhase(toolEntries, tools) {
+  if (!tools.length) return 'reply';
+  if (tools.some(t => EDIT_TOOLS.has(t))) return 'edit';
+  const bashKinds = toolEntries
+    .filter(e => e.name === 'bash' && e.cmd)
+    .map(e => classifyBashCommand(e.cmd));
+  if (bashKinds.length) {
+    if (bashKinds.includes('git')) return 'git';
+    if (bashKinds.includes('verify')) return 'verify';
+    if (bashKinds.includes('edit')) return 'edit';
+    if (bashKinds.includes('exec')) return 'exec';
+    if (bashKinds.every(k => k === 'explore') && tools.every(t => t === 'bash' || EXPLORE_TOOLS.has(t))) {
+      return 'explore';
+    }
+    return 'exec';
+  }
+  if (tools.every(t => EXPLORE_TOOLS.has(t))) return 'explore';
+  return 'exec';
 }
 
 function extractUserTrigger(step) {
@@ -334,7 +505,7 @@ export function buildConversationStats(raw) {
             tools.push(name);
             const rawArgs = typeof call?.argumentsJson === 'string' ? call.argumentsJson : typeof call?.arguments === 'string' ? call.arguments : '';
             const sum = extractToolSummary(name, rawArgs);
-            toolEntries.push({ name, short: sum.short, full: sum.full });
+            toolEntries.push({ name, ...sum });
           }
         }
       }
@@ -351,7 +522,7 @@ export function buildConversationStats(raw) {
           const rawArgs = typeof tc?.argumentsJson === 'string' ? tc.argumentsJson : typeof tc?.arguments === 'string' ? tc.arguments : '';
           const fb = s?.runCommand?.commandLine || s?.viewFile?.absolutePathUri || '';
           const sum = extractToolSummary(name, rawArgs, fb);
-          toolEntries.push({ name, short: sum.short, full: sum.full });
+          toolEntries.push({ name, ...sum });
         }
       }
     }
@@ -393,7 +564,7 @@ export function buildConversationStats(raw) {
   }
 
   // Group requests into turns based on USER_INPUT step indices.
-  const turnBuckets = new Map(); // turnIdx -> { turnIndex, startStepIdx, endStepIdx, trigger, startedAtMs, items }
+  const turnBuckets = new Map();
   const ensureTurn = turnNumber => {
     let bucket = turnBuckets.get(turnNumber);
     if (!bucket) {
@@ -413,7 +584,6 @@ export function buildConversationStats(raw) {
     return bucket;
   };
 
-  // Pre-create turns for all USER_INPUT steps so empty/in-progress turns are still represented.
   for (let t = 1; t <= turnStarts.length; t++) {
     ensureTurn(t);
   }
@@ -434,13 +604,13 @@ export function buildConversationStats(raw) {
 
   const turns = [];
   let grandTotalSeconds = 0;
+  let prevStepContext = null;
 
   const sortedTurnKeys = [...turnBuckets.keys()].sort((a, b) => a - b);
   for (const key of sortedTurnKeys) {
     const bucket = turnBuckets.get(key);
     if (!bucket.items.length && !bucket.trigger) continue;
 
-    // Also inspect non-planner steps in this turn to get accurate total wall time and tool fallback names.
     let turnMinMs = bucket.startedAtMs;
     let turnMaxMs = bucket.startedAtMs;
     if (bucket.startStepIdx >= 0) {
@@ -452,6 +622,7 @@ export function buildConversationStats(raw) {
     }
 
     const toolCountMap = new Map();
+    const touchedFilesMap = new Map(); // normalizedPath -> { name, path, reads, edits, writes }
     let turnInput = 0;
     let turnCached = 0;
     let turnOutput = 0;
@@ -463,11 +634,26 @@ export function buildConversationStats(raw) {
     let turnStreamingSec = 0;
     let turnContext = null;
     let turnResponsePreview = '';
+    let hadEditInTurn = false;
+    let maxContextDelta = null;
+    let hasCacheDrop = false;
+
+    const recordTouchedFile = (toolName, filePath, fileName) => {
+      if (!fileName && !filePath) return;
+      const normKey = (filePath || fileName).toLowerCase();
+      let rec = touchedFilesMap.get(normKey);
+      if (!rec) {
+        rec = { name: fileName || formatPathShort(filePath), path: filePath || fileName, reads: 0, edits: 0, writes: 0 };
+        touchedFilesMap.set(normKey, rec);
+      }
+      if (toolName === 'edit') rec.edits++;
+      else if (toolName === 'write') rec.writes++;
+      else if (EXPLORE_TOOLS.has(toolName)) rec.reads++;
+    };
 
     const formattedSteps = bucket.items.map((item, idx) => {
       const nextItem = bucket.items[idx + 1] || null;
 
-      // Compute step wall time (from step start to next step start or step end), bounded below by modelSeconds.
       let stepEndMs = item.endMs;
       if (item.firstStepIdx >= 0) {
         const rangeEnd = nextItem && nextItem.firstStepIdx > item.firstStepIdx
@@ -487,7 +673,7 @@ export function buildConversationStats(raw) {
                 const rawArgs = typeof tc?.argumentsJson === 'string' ? tc.argumentsJson : typeof tc?.arguments === 'string' ? tc.arguments : '';
                 const fb = st?.runCommand?.commandLine || st?.viewFile?.absolutePathUri || '';
                 const sum = extractToolSummary(tName, rawArgs, fb);
-                item.toolEntries.push({ name: tName, short: sum.short, full: sum.full });
+                item.toolEntries.push({ name: tName, ...sum });
               }
             }
           }
@@ -509,7 +695,23 @@ export function buildConversationStats(raw) {
       for (const tName of item.tools) {
         toolCountMap.set(tName, (toolCountMap.get(tName) || 0) + 1);
       }
+      for (const te of item.toolEntries) {
+        recordTouchedFile(te.name, te.filePath, te.fileName);
+      }
       if (item.responsePreview) turnResponsePreview = item.responsePreview;
+
+      const phase = classifyStepPhase(item.toolEntries, item.tools, hadEditInTurn);
+      if (phase === 'edit') hadEditInTurn = true;
+
+      const contextDelta =
+        prevStepContext !== null && item.contextTokens !== null
+          ? item.contextTokens - prevStepContext
+          : null;
+      if (item.contextTokens !== null) prevStepContext = item.contextTokens;
+      const contextSpike = contextDelta !== null && contextDelta >= 20000;
+      if (contextDelta !== null && (maxContextDelta === null || contextDelta > maxContextDelta)) {
+        maxContextDelta = contextDelta;
+      }
 
       turnInput += item.inputTokens;
       turnCached += item.cachedTokens;
@@ -530,6 +732,9 @@ export function buildConversationStats(raw) {
         turnContext = item.contextTokens;
       }
 
+      const cacheMiss = item.inputTokens > 0 && item.cacheHitRate !== null && item.cacheHitRate < 0.5;
+      if (cacheMiss) hasCacheDrop = true;
+
       const uniqueTools = [...new Set(item.tools)];
       const formattedTool = formatToolAction(item.toolEntries);
       const actionLabel = uniqueTools.length
@@ -544,25 +749,97 @@ export function buildConversationStats(raw) {
           ? `回答 · ${item.responsePreview}`
           : '模型响应';
 
+      const detailItems = item.toolEntries.slice(0, 5).map(te => ({
+        tool: te.name,
+        intent: te.intent || '',
+        target: te.filePath || te.cmd || te.full || '',
+      }));
+
       return {
         index: idx + 1,
         startedAt: item.startMs !== null ? new Date(item.startMs).toISOString() : null,
+        phase,
+        phaseLabel: PHASE_LABELS[phase] || phase,
         actionKind: uniqueTools.length ? 'tool' : 'response',
         tools: uniqueTools,
         actionLabel,
         actionTitle,
+        detailItems,
+        responsePreview: item.responsePreview || '',
+        model: item.model || '',
         contextTokens: item.contextTokens,
+        contextDelta,
+        contextSpike,
         outputTokens: item.outputTokens,
         cacheHitRate: item.cacheHitRate,
-        cacheMiss: item.inputTokens > 0 && item.cacheHitRate !== null && item.cacheHitRate < 0.5,
+        cacheMiss,
         ttftSeconds: item.ttftSeconds,
+        streamingSeconds: item.streamingSeconds,
         modelSeconds: item.modelSeconds,
         tps: item.tps,
         tpsStatus: item.tpsStatus,
         tpsUnreliable: item.tpsUnreliable,
         totalSeconds,
+        isSlowest: false,
       };
     });
+
+    // Identify the bottleneck (slowest) step when a turn has >= 3 steps.
+    if (formattedSteps.length >= 3) {
+      let maxIdx = -1;
+      let maxSec = 0;
+      let sumSec = 0;
+      let countSec = 0;
+      for (let i = 0; i < formattedSteps.length; i++) {
+        const s = formattedSteps[i].totalSeconds;
+        if (typeof s === 'number' && Number.isFinite(s) && s > 0) {
+          sumSec += s;
+          countSec++;
+          if (s > maxSec) {
+            maxSec = s;
+            maxIdx = i;
+          }
+        }
+      }
+      const avgSec = countSec > 0 ? sumSec / countSec : 0;
+      if (maxIdx >= 0 && (maxSec >= 10 || (maxSec >= 3 && maxSec >= avgSec * 1.8))) {
+        formattedSteps[maxIdx].isSlowest = true;
+      }
+    }
+
+    // Build compressed Phase Storyline (merge consecutive identical phases).
+    const phases = [];
+    for (const st of formattedSteps) {
+      const prev = phases[phases.length - 1];
+      if (prev && prev.kind === st.phase) {
+        prev.count++;
+      } else {
+        phases.push({ kind: st.phase, label: PHASE_LABELS[st.phase] || st.phase, count: 1 });
+      }
+    }
+
+    // Detect repeated edit-verify-edit debug loops.
+    let editCycles = 0;
+    for (let i = 0; i < phases.length - 2; i++) {
+      if (phases[i].kind === 'edit' && (phases[i + 1].kind === 'verify' || phases[i + 1].kind === 'exec') && phases[i + 2].kind === 'edit') {
+        editCycles++;
+      }
+    }
+    const touchedFiles = [...touchedFilesMap.values()].sort(
+      (a, b) => (b.edits + b.writes) - (a.edits + a.writes) || b.reads - a.reads || a.name.localeCompare(b.name)
+    );
+    const hasHeavyFileReEdit = touchedFiles.some(f => f.edits >= 3);
+
+    const tags = [];
+    if (editCycles >= 1 || hasHeavyFileReEdit) {
+      tags.push({ kind: 'loop', label: '反复调试' });
+    }
+    if (maxContextDelta !== null && maxContextDelta >= 20000) {
+      tags.push({ kind: 'ctx-spike', label: `上下文 +${Math.round(maxContextDelta / 1000)}K`, delta: maxContextDelta });
+    }
+    if (hasCacheDrop) {
+      tags.push({ kind: 'cache-drop', label: '缓存失效' });
+    }
 
     const sumStepTotal = formattedSteps.reduce((acc, s) => acc + (s.totalSeconds ?? 0), 0);
     const turnWallSec =
@@ -589,10 +866,14 @@ export function buildConversationStats(raw) {
       index: bucket.index,
       startedAt: turnMinMs !== null ? new Date(turnMinMs).toISOString() : null,
       trigger: bucket.trigger || `第 ${bucket.index} 轮`,
+      phases,
+      tags,
+      touchedFiles,
       toolCounts,
       responsePreview: turnResponsePreview,
       stepCount: formattedSteps.length,
       contextTokens: turnContext,
+      maxContextDelta,
       outputTokens: turnOutput,
       cacheHitRate: turnInput > 0 ? turnCached / turnInput : null,
       ttftSeconds: hasTurnTtft ? turnTtft : null,

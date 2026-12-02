@@ -86,7 +86,7 @@ export class TrajectoryJson {
    return;
   }
   if(t.node===argSnippet){
-   if(t.buffer.length<256)t.buffer+=text.slice(0,256-t.buffer.length);
+   if(t.buffer.length<384)t.buffer+=text.slice(0,384-t.buffer.length);
    return;
   }
   if(t.node==='textEstimate'){

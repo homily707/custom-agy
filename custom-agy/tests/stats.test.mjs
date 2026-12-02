@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TrajectoryJson } from '../sidecars/picker/vendor/trajectory-json.mjs';
-import { buildConversationStats } from '../sidecars/picker/stats.mjs';
+import { buildConversationStats, classifyBashCommand } from '../sidecars/picker/stats.mjs';
 import { QuotaWindowCache } from '../sidecars/picker/collector.mjs';
 
 test('TrajectoryJson retains bounded user/response snippets and tool call names/args', () => {
@@ -235,3 +235,124 @@ test('QuotaWindowCache persists usage across reloads and prunes on cycle rollove
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('buildConversationStats builds phase storyline, touched files, context deltas, intent labels, and pattern tags', () => {
+  const mkGen = (stepIdx, id, ctx, ttft, stream, startIso) => ({
+    stepIndices: [stepIdx],
+    chatModel: {
+      modelDisplayName: 'Claude Sonnet 4',
+      timeToFirstToken: { seconds: ttft, nanos: 0 },
+      streamingDuration: { seconds: stream, nanos: 0 },
+      chatStartMetadata: {
+        createdAt: startIso,
+        contextWindowMetadata: { estimatedTokensUsed: ctx, maxContextTokens: 200000 },
+      },
+      usage: {
+        apiProvider: 'ANTHROPIC',
+        responseId: id,
+        inputTokens: 1000,
+        cacheReadTokens: ctx - 1000,
+        cacheWriteTokens: 0,
+        outputTokens: 300,
+        responseOutputTokens: 300,
+        thinkingOutputTokens: 0,
+      },
+    },
+  });
+
+  const raw = {
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: {
+      cascadeId: '33333333-3333-3333-3333-333333333333',
+      steps: [
+        {
+          type: 'CORTEX_STEP_TYPE_USER_INPUT',
+          metadata: { createdAt: '2026-12-03T01:00:00.000Z' },
+          userInput: { text: '修复侧边栏并补单测' },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: { startedAt: '2026-12-03T01:00:01.000Z', completedAt: '2026-12-03T01:00:05.000Z' },
+          plannerResponse: {
+            response: '',
+            toolCalls: [{ name: 'view_file', id: 't1', argumentsJson: JSON.stringify({ AbsolutePath: '/repo/injected.js', explanation: '查看侧边栏样式' }) }],
+          },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: { startedAt: '2026-12-03T01:00:05.000Z', completedAt: '2026-12-03T01:00:09.000Z' },
+          plannerResponse: {
+            response: '',
+            toolCalls: [{ name: 'replace_file_content', id: 't2', argumentsJson: JSON.stringify({ TargetFile: '/repo/injected.js', explanation: '调整侧边栏顶部偏移' }) }],
+          },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: { startedAt: '2026-12-03T01:00:09.000Z', completedAt: '2026-12-03T01:00:25.000Z' },
+          plannerResponse: {
+            response: '',
+            toolCalls: [{ name: 'run_command', id: 't3', argumentsJson: JSON.stringify({ CommandLine: 'node --test', intent: '运行单元测试验证' }) }],
+          },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: { startedAt: '2026-12-03T01:00:25.000Z', completedAt: '2026-12-03T01:00:29.000Z' },
+          plannerResponse: {
+            response: '',
+            toolCalls: [{ name: 'replace_file_content', id: 't4', argumentsJson: JSON.stringify({ TargetFile: '/repo/injected.js' }) }],
+          },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: { startedAt: '2026-12-03T01:00:29.000Z', completedAt: '2026-12-03T01:00:33.000Z' },
+          plannerResponse: {
+            response: '已完成修复并通过全部测试。',
+            toolCalls: [],
+          },
+        },
+      ],
+      generatorMetadata: [
+        mkGen(1, 'g1', 50000, 2, 2, '2026-12-03T01:00:01.000Z'),
+        mkGen(2, 'g2', 75000, 2, 2, '2026-12-03T01:00:05.000Z'),
+        mkGen(3, 'g3', 78000, 3, 2, '2026-12-03T01:00:09.000Z'),
+        mkGen(4, 'g4', 80000, 2, 2, '2026-12-03T01:00:25.000Z'),
+        mkGen(5, 'g5', 81000, 2, 2, '2026-12-03T01:00:29.000Z'),
+      ],
+    },
+  };
+
+  const stats = buildConversationStats(raw);
+  const turn = stats.turns[0];
+
+  assert.deepEqual(
+    turn.phases.map(p => `${p.kind}:${p.count}`),
+    ['explore:1', 'edit:1', 'verify:1', 'edit:1', 'reply:1']
+  );
+  assert.equal(turn.steps[0].actionLabel, '查看侧边栏样式');
+  assert.equal(turn.steps[2].actionLabel, '运行单元测试验证');
+  assert.equal(turn.steps[1].contextDelta, 25000);
+  assert.equal(turn.steps[1].contextSpike, true);
+  assert.equal(turn.steps[2].isSlowest, true);
+  assert.equal(turn.touchedFiles.length, 1);
+  assert.equal(turn.touchedFiles[0].name, 'injected.js');
+  assert.equal(turn.touchedFiles[0].reads, 1);
+  assert.equal(turn.touchedFiles[0].edits, 2);
+  const tagKinds = turn.tags.map(t => t.kind);
+  assert.ok(tagKinds.includes('loop'));
+  assert.ok(tagKinds.includes('ctx-spike'));
+});
+
+test('classifyBashCommand distinguishes readonly explore, verify, git mutate, file mutate, and exec', () => {
+  assert.equal(classifyBashCommand('git status -s && ls -la'), 'explore');
+  assert.equal(classifyBashCommand('git -C /repo log -n 5 --oneline | head -n 3'), 'explore');
+  assert.equal(classifyBashCommand('rg "foo" src/'), 'explore');
+  assert.equal(classifyBashCommand('sed -n "1,20p" app.js'), 'explore');
+  assert.equal(classifyBashCommand('sed -i "" "s/a/b/" app.js'), 'edit');
+  assert.equal(classifyBashCommand('mv hover-model-picker custom-agy'), 'edit');
+  assert.equal(classifyBashCommand('export PATH="/opt/homebrew/bin:$PATH" && node --check a.mjs && node --test'), 'verify');
+  assert.equal(classifyBashCommand('npm run lint'), 'verify');
+  assert.equal(classifyBashCommand('git add -A && git commit -m "feat"'), 'git');
+  assert.equal(classifyBashCommand('node --check a.mjs && git commit -m "ok"'), 'git');
+  assert.equal(classifyBashCommand('npm install lodash'), 'exec');
+});
+
