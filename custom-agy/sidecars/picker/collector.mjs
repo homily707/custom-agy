@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -518,13 +518,38 @@ export class PickerMetricsCollector {
         this.client.reader?.ingestSummaries?.(summaries);
 
         const cutoff = Date.now() - 8 * 86400 * 1000;
-        const recent = Object.entries(summaries)
-          .map(([id, s]) => ({
-            id: id.toLowerCase(),
-            summary: s,
-            modifiedMs: Date.parse(s?.lastModifiedTime || '') || 0,
-          }))
-          .filter(item => GUID.test(item.id) && item.modifiedMs >= cutoff)
+        const merged = new Map();
+        for (const [id, s] of Object.entries(summaries)) {
+          const lower = id.toLowerCase();
+          const modifiedMs = Date.parse(s?.lastModifiedTime || '') || 0;
+          if (GUID.test(lower) && modifiedMs >= cutoff) {
+            merged.set(lower, { id: lower, summary: s, modifiedMs });
+          }
+        }
+        try {
+          const convDir = join(homedir(), '.gemini', 'antigravity', 'conversations');
+          const files = await readdir(convDir);
+          for (const file of files) {
+            const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(?:db|pb)$/i.exec(file);
+            if (!match) continue;
+            const lower = match[1].toLowerCase();
+            if (merged.has(lower)) continue;
+            try {
+              const st = await stat(join(convDir, file));
+              if (st.mtimeMs >= cutoff) {
+                merged.set(lower, {
+                  id: lower,
+                  summary: {
+                    lastModifiedTime: new Date(st.mtimeMs).toISOString(),
+                    status: 'CASCADE_RUN_STATUS_IDLE',
+                  },
+                  modifiedMs: st.mtimeMs,
+                });
+              }
+            } catch {}
+          }
+        } catch {}
+        const recent = [...merged.values()]
           .sort((a, b) => b.modifiedMs - a.modifiedMs)
           .slice(0, 80);
 
