@@ -1,9 +1,0 @@
-{
-  "command": "node",
-  "args": [
-    "main.mjs"
-  ],
-  "restart_policy": "always",
-  "display_name": "Hover Model Picker",
-  "description": "Injects a lightweight hover model selector with a bottom effort bar via local loopback CDP."
-}

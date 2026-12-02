@@ -1,6 +1,0 @@
-{
-  "name": "hover-model-picker",
-  "displayName": "Hover Model Picker",
-  "description": "Lightweight hover-to-select model menu with a dedicated bottom effort row; keeps the native model selector intact.",
-  "version": "0.1.0"
-}

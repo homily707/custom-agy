@@ -1,0 +1,512 @@
+import { createHash } from 'node:crypto';
+import { copyFile, mkdir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { AntigravityClient } from './vendor/client.mjs';
+import { quotaMetrics, requestCacheMetrics, tokenCount, trajectoryMetrics } from './vendor/metrics.mjs';
+import { QuotaEstimator } from './vendor/quota-estimator.mjs';
+import { buildConversationStats, buildConversationSummary } from './stats.mjs';
+
+const require = createRequire(import.meta.url);
+const pricing = require('./vendor/pricing.cjs')();
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const sha256 = value => createHash('sha256').update(String(value)).digest('hex');
+const cleanModel = value => String(value || 'Unknown').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 120);
+const parseStamp = value =>
+  typeof value === 'string' && /^20\d\d-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value))
+    ? Date.parse(value)
+    : null;
+
+function dateKey(ms, timeZone = 'Asia/Shanghai') {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(ms);
+    const get = key => parts.find(p => p.type === key)?.value || '00';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+export function quotaModelFamily(value) {
+  const s = String(value || '');
+  if (/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(s)) return 'gemini-argon';
+  if (/gemini|hydrogen|carbon|neon|orchestrator/i.test(s)) return 'gemini';
+  if (
+    /claude|sonnet|opus|haiku|anthropic|gpt|openai/i.test(s) ||
+    /(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(s) ||
+    /^3p(?:$|[-_])/i.test(s)
+  ) {
+    return '3p';
+  }
+  return null;
+}
+
+export function classifyQuotaGroupId(groups, model) {
+  const list = Array.isArray(groups) ? groups.filter(g => g && typeof g.id === 'string') : [];
+  if (!list.length) return null;
+  const kind = quotaModelFamily(model);
+  const specific = kind && list.find(g => quotaModelFamily(`${g.id} ${g.name || ''}`) === kind);
+  if (specific) return specific.id;
+  if (kind === 'gemini-argon') {
+    const shared = list.find(g => g.id === 'gemini' && quotaModelFamily(`${g.id} ${g.name || ''}`) === 'gemini');
+    if (shared) return shared.id;
+  }
+  return kind ? null : list[0].id;
+}
+
+function buildQuotaWindowSpecs(groups) {
+  const specs = [];
+  for (const g of Array.isArray(groups) ? groups : []) {
+    if (!g || typeof g.id !== 'string') continue;
+    for (const win of ['5h', 'weekly']) {
+      const b = g.windows?.[win];
+      if (!b?.available || b.disabled === true) continue;
+      const endAt = typeof b.resetAt === 'string' ? Date.parse(b.resetAt) : NaN;
+      if (!Number.isFinite(endAt)) continue;
+      const dur = win === '5h' ? 18000000 : 604800000;
+      const remaining =
+        typeof b.remaining === 'number' && Number.isFinite(b.remaining) && b.remaining >= 0 && b.remaining <= 1
+          ? b.remaining
+          : null;
+      const idle = remaining !== null && remaining >= 1;
+      specs.push({
+        id: `${g.id}:${win}`,
+        groupId: g.id,
+        window: win,
+        startAt: endAt - dur,
+        endAt,
+        resetMinute: Math.round(endAt / 60000),
+        remaining,
+        idle,
+      });
+    }
+  }
+  return specs;
+}
+
+function extractUsageRows(raw, conversationId) {
+  const trajectory = raw?.trajectory || {};
+  const steps = trajectory.steps || [];
+  const rows = new Map();
+  for (const [index, g] of (trajectory.generatorMetadata || []).entries()) {
+    const chat = g?.chatModel;
+    const u = chat?.usage;
+    if (!u) continue;
+    const output = tokenCount(u.outputTokens) ?? 0;
+    const cache = requestCacheMetrics(u);
+    const uncached = cache?.uncachedTokens ?? tokenCount(u.inputTokens) ?? 0;
+    const cacheRead = tokenCount(u.cacheReadTokens) ?? 0;
+    const cacheWrite = tokenCount(u.cacheWriteTokens) ?? 0;
+    const total = uncached + cacheRead + cacheWrite + output;
+    if (total <= 0) continue;
+
+    const planners = (g.stepIndices || [])
+      .map(i => (Number.isInteger(i) && i >= 0 ? steps[i] : null))
+      .filter(s => /PLANNER_RESPONSE/.test(String(s?.type || '')));
+    const times = planners.map(s => parseStamp(s.metadata?.createdAt)).filter(t => t !== null);
+    const at = parseStamp(chat.chatStartMetadata?.createdAt) ?? (times.length ? Math.min(...times) : null);
+
+    const identity = u.responseId
+      ? `response:${u.apiProvider || ''}:${u.responseId}`
+      : u.messageId
+        ? `message:${u.apiProvider || ''}:${u.messageId}`
+        : `fallback:${conversationId}:${JSON.stringify(g.stepIndices || [index])}:${at ?? 'undated'}`;
+    const id = sha256(identity);
+    const row = {
+      id,
+      at,
+      model: cleanModel(chat.modelDisplayName || chat.responseModel || u.model || chat.model),
+      uncached,
+      cacheRead,
+      cacheWrite,
+      output,
+      total,
+    };
+    const old = rows.get(id);
+    if (!old || row.total > old.total) {
+      rows.set(id, row);
+    }
+  }
+  return [...rows.values()];
+}
+
+function defaultDataDir() {
+  return (
+    process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR ||
+    join(homedir(), '.gemini', 'antigravity', 'sidecar_data', 'custom-agy', 'data')
+  );
+}
+
+function pulseCalibrationPath() {
+  return join(
+    homedir(),
+    '.gemini',
+    'antigravity',
+    'sidecar_data',
+    'antigravity-pulse',
+    'panel',
+    'data',
+    'usage-v1',
+    'quota-calibration-v1.json',
+  );
+}
+
+export class PickerMetricsCollector {
+  constructor({ dataDir = defaultDataDir(), timeZone = 'Asia/Shanghai' } = {}) {
+    this.dataDir = dataDir;
+    this.timeZone = timeZone;
+    this.client = new AntigravityClient();
+    this.estimator = new QuotaEstimator(dataDir);
+    this.estimatorSeeded = false;
+
+    this.serverPid = null;
+    this.identity = null;
+    this.identityAt = 0;
+    this.identityPending = null;
+
+    this.quota = null;
+    this.quotaAt = 0;
+    this.quotaPending = null;
+
+    this.contextCache = new Map(); // conversationId -> { context, updatedAt, pending }
+    this.records = new Map(); // requestId -> row
+    this.scannedFingerprints = new Map(); // conversationId -> fingerprint
+    this.windowSyncPending = null;
+    this.lastWindowSyncAt = 0;
+    this.disposed = false;
+  }
+
+  async ensureEstimatorLoaded() {
+    if (this.estimator.loaded) return;
+    if (!this.estimatorSeeded) {
+      this.estimatorSeeded = true;
+      const target = this.estimator.filePath();
+      if (target) {
+        const exists = await stat(target).then(s => s.isFile()).catch(() => false);
+        if (!exists) {
+          const seed = pulseCalibrationPath();
+          const hasSeed = await stat(seed).then(s => s.isFile()).catch(() => false);
+          if (hasSeed) {
+            try {
+              await mkdir(this.dataDir, { recursive: true });
+              await copyFile(seed, target);
+            } catch {}
+          }
+        }
+      }
+    }
+    await this.estimator.load();
+  }
+
+  resetForIdentity(nextIdentity) {
+    this.identityAt = Date.now();
+    if (nextIdentity === this.identity) return false;
+    this.identity = nextIdentity;
+    this.quota = null;
+    this.quotaAt = 0;
+    this.contextCache.clear();
+    this.records.clear();
+    this.scannedFingerprints.clear();
+    this.lastWindowSyncAt = 0;
+    this.client.resetTrajectories?.();
+    return true;
+  }
+
+  async refreshIdentity(force = false) {
+    if (!force && this.identityAt > 0 && Date.now() - this.identityAt < 5000) return false;
+    if (this.identityPending) return this.identityPending;
+    this.identityPending = (async () => {
+      const user = await this.client.call('GetUserStatus');
+      const email = user?.userStatus?.email;
+      const next = email ? sha256(email) : null;
+      return this.resetForIdentity(next);
+    })().finally(() => {
+      this.identityPending = null;
+    });
+    return this.identityPending;
+  }
+
+  async refreshQuota(force = false) {
+    let checked = false;
+    if (!force && this.quota && Date.now() - this.quotaAt < 60000) {
+      if (this.quotaPending) return this.quotaPending;
+      const changed = await this.refreshIdentity(false);
+      if (!changed && this.quota) return;
+      checked = true;
+    }
+    if (this.quotaPending) return this.quotaPending;
+    if (!checked) await this.refreshIdentity(true);
+    if (this.quotaPending) return this.quotaPending;
+    this.quotaPending = (async () => {
+      const res = await this.client.call('RetrieveUserQuotaSummary', force ? { forceRefresh: true } : {});
+      this.quota = quotaMetrics(res);
+      this.quotaAt = Date.now();
+    })().finally(() => {
+      this.quotaPending = null;
+    });
+    return this.quotaPending;
+  }
+
+  mergeRows(rows) {
+    if (!Array.isArray(rows) || !rows.length) return;
+    const cutoff = Date.now() - 8 * 86400 * 1000;
+    for (const row of rows) {
+      if (row.at !== null && row.at < cutoff) continue;
+      const prev = this.records.get(row.id);
+      if (!prev || row.total > prev.total) {
+        this.records.set(row.id, row);
+      }
+    }
+    if (this.records.size > 20000) {
+      for (const [id, row] of this.records) {
+        if (this.records.size <= 16000) break;
+        if (row.at !== null && row.at < cutoff) this.records.delete(id);
+      }
+    }
+  }
+
+  async readContext(conversationId, force = false) {
+    if (!conversationId || !GUID.test(conversationId)) return { context: null, summary: null };
+    const id = conversationId.toLowerCase();
+    let entry = this.contextCache.get(id);
+    if (entry?.pending) return entry.pending;
+    if (!force && entry && Date.now() - entry.updatedAt < 1800) {
+      return { context: entry.context, summary: entry.summary };
+    }
+    entry ||= { context: null, summary: null, updatedAt: 0, pending: null };
+    this.contextCache.set(id, entry);
+    if (this.contextCache.size > 24) {
+      const oldestKey = this.contextCache.keys().next().value;
+      if (oldestKey && oldestKey !== id) this.contextCache.delete(oldestKey);
+    }
+
+    entry.pending = (async () => {
+      const raw = await this.client.trajectory(id, { force });
+      const metrics = trajectoryMetrics(raw);
+      const rows = extractUsageRows(raw, id);
+      this.mergeRows(rows);
+      entry.context = metrics.context || null;
+      entry.summary = buildConversationSummary(metrics);
+      entry.updatedAt = Date.now();
+      return { context: entry.context, summary: entry.summary };
+    })()
+      .catch(() => ({ context: entry.context, summary: entry.summary }))
+      .finally(() => {
+        entry.pending = null;
+      });
+    return entry.pending;
+  }
+
+  async getConversationDetails({ conversationId = null, force = false } = {}) {
+    if (!conversationId || !GUID.test(conversationId)) {
+      return { conversationId: null, summary: null, turns: [], error: '当前会话尚无统计数据' };
+    }
+    const id = conversationId.toLowerCase();
+    try {
+      await this.client.discover();
+      const raw = await this.client.trajectory(id, { force });
+      const stats = buildConversationStats(raw);
+      const entry = this.contextCache.get(id);
+      if (entry) {
+        entry.summary = stats.summary;
+        entry.updatedAt = Date.now();
+      }
+      return {
+        conversationId: id,
+        summary: stats.summary,
+        turns: stats.turns,
+        error: null,
+      };
+    } catch (e) {
+      return {
+        conversationId: id,
+        summary: this.contextCache.get(id)?.summary || null,
+        turns: [],
+        error: e?.message || '无法获取会话详情',
+      };
+    }
+  }
+
+  triggerWindowSync(force = false) {
+    if (this.disposed || this.windowSyncPending) return;
+    if (!force && Date.now() - this.lastWindowSyncAt < 45000) return;
+    const startIdentity = this.identity;
+    this.windowSyncPending = (async () => {
+      try {
+        const res = await this.client.call('GetAllCascadeTrajectories', { excludeSubtrajectories: false });
+        if (this.disposed || this.identity !== startIdentity) return;
+        const summaries = res?.trajectorySummaries || {};
+        this.client.reader?.ingestSummaries?.(summaries);
+
+        const cutoff = Date.now() - 8 * 86400 * 1000;
+        const recent = Object.entries(summaries)
+          .map(([id, s]) => ({
+            id: id.toLowerCase(),
+            summary: s,
+            modifiedMs: Date.parse(s?.lastModifiedTime || '') || 0,
+          }))
+          .filter(item => GUID.test(item.id) && item.modifiedMs >= cutoff)
+          .sort((a, b) => b.modifiedMs - a.modifiedMs)
+          .slice(0, 80);
+
+        for (const item of recent) {
+          if (this.disposed || this.identity !== startIdentity) return;
+          const s = item.summary || {};
+          const fp = JSON.stringify([s.stepCount, s.lastModifiedTime, s.status, s.lastUserInputStepIndex]);
+          const settled = /IDLE|DONE|COMPLETED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR/.test(String(s.status || ''));
+          if (settled && this.scannedFingerprints.get(item.id) === fp) continue;
+          try {
+            const raw = await this.client.trajectory(item.id, {
+              summary: s,
+              usageOnly: true,
+              isCurrent: () => !this.disposed && this.identity === startIdentity,
+            });
+            if (this.disposed || this.identity !== startIdentity) return;
+            this.mergeRows(extractUsageRows(raw, item.id));
+            this.scannedFingerprints.set(item.id, fp);
+          } catch {
+            // Skip unreadable/oversized historical conversations gracefully.
+          }
+          await new Promise(r => setTimeout(r, 30));
+        }
+        this.lastWindowSyncAt = Date.now();
+      } catch {
+        // Retry on next cycle.
+      }
+    })().finally(() => {
+      this.windowSyncPending = null;
+    });
+  }
+
+  computeQuotaWindows(groups) {
+    if (!Array.isArray(groups) || !groups.length) return {};
+    const specs = buildQuotaWindowSpecs(groups);
+    if (!specs.length) return {};
+
+    const allModels = [];
+    for (const r of this.records.values()) allModels.push(r.model);
+    const aliases = pricing.buildShortAliases(allModels);
+
+    const counts = {};
+    for (const row of this.records.values()) {
+      if (row.at === null) continue;
+      const gid = classifyQuotaGroupId(groups, row.model);
+      if (!gid) continue;
+      const day = dateKey(row.at, this.timeZone);
+      const cost = pricing.requestCostUsd(row, day, aliases);
+      for (const spec of specs) {
+        if (spec.groupId !== gid) continue;
+        if (row.at < spec.startAt || row.at > spec.endAt) continue;
+        const acc = counts[spec.id] || (counts[spec.id] = {
+          observedTokens: 0,
+          observedCostUsd: 0,
+          pricedTokens: 0,
+          requests: 0,
+        });
+        acc.observedTokens += row.total;
+        if (cost !== null) {
+          acc.observedCostUsd += cost;
+          acc.pricedTokens += row.total;
+        }
+        acc.requests++;
+      }
+    }
+
+    const out = {};
+    for (const spec of specs) {
+      const c = counts[spec.id];
+      if (!c || !c.requests) continue;
+      const est = this.estimator.estimate(this.identity, spec, c, { allowUpdate: true });
+      const usedFraction = typeof est.usedFraction === 'number' ? est.usedFraction : null;
+      const observedCostUsd =
+        typeof est.observedCostUsd === 'number' && Number.isFinite(est.observedCostUsd)
+          ? est.observedCostUsd
+          : c.observedCostUsd > 0
+            ? Number(c.observedCostUsd.toFixed(6))
+            : null;
+      let estimatedFullUsd =
+        typeof est.estimatedFullUsd === 'number' && Number.isFinite(est.estimatedFullUsd)
+          ? est.estimatedFullUsd
+          : null;
+      if (estimatedFullUsd === null && observedCostUsd !== null && observedCostUsd > 0 && usedFraction !== null && usedFraction >= 0.05) {
+        estimatedFullUsd = Number((observedCostUsd / usedFraction).toFixed(6));
+      }
+      out[spec.id] = {
+        observedTokens: est.observedTokens,
+        observedCostUsd,
+        estimatedFullUsd,
+        estimatedFullTokens: est.estimatedFullTokens,
+        requests: est.requests,
+        usedFraction,
+      };
+    }
+    return out;
+  }
+
+  async getSnapshot({ conversationId = null, force = false, quotaRefresh = false } = {}) {
+    await this.ensureEstimatorLoaded();
+    let connection = 'live';
+    let error = null;
+    let context = null;
+    let summary = null;
+
+    try {
+      const server = await this.client.discover();
+      if (server.pid !== this.serverPid) {
+        this.serverPid = server.pid;
+        this.quota = null;
+        this.quotaAt = 0;
+        this.identity = null;
+        this.identityAt = 0;
+        this.contextCache.clear();
+        this.records.clear();
+        this.scannedFingerprints.clear();
+        this.lastWindowSyncAt = 0;
+      }
+
+      try {
+        await this.refreshQuota(force || quotaRefresh);
+      } catch (e) {
+        connection = this.quota ? 'stale' : 'offline';
+        error = e?.message || 'Quota unavailable';
+      }
+
+      if (conversationId && GUID.test(conversationId)) {
+        const conv = await this.readContext(conversationId, force);
+        context = conv?.context || null;
+        summary = conv?.summary || null;
+      }
+
+      this.triggerWindowSync(force);
+    } catch (e) {
+      connection = this.quota ? 'stale' : 'offline';
+      error = e?.message || 'Antigravity local API unavailable';
+    }
+
+    const groups = this.quota || [];
+    const quotaWindows = this.computeQuotaWindows(groups);
+
+    return {
+      connection,
+      error,
+      context,
+      summary,
+      groups,
+      quotaWindows,
+      quotaUpdatedAt: this.quotaAt ? new Date(this.quotaAt).toISOString() : null,
+      windowSyncing: Boolean(this.windowSyncPending),
+    };
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.estimator.dispose();
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "command": "node",
+  "args": [
+    "main.mjs"
+  ],
+  "restart_policy": "always",
+  "display_name": "Custom AGY",
+  "description": "Injects a lightweight hover model selector, ctx/quota hover card, and clickable session stats sidebar/drawer via local loopback CDP."
+}

@@ -3,10 +3,13 @@ import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PickerMetricsCollector } from './collector.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const INJECTED_PATH = join(__dirname, 'injected.js');
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const BINDING_NAME = '__agHoverModelPickerCall';
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function profileDir() {
   if (process.platform === 'darwin') {
@@ -70,19 +73,23 @@ async function discoverTargets() {
 }
 
 class CdpSession {
-  constructor(url, onClose) {
+  constructor(url, { onEvent = null, onClose = null } = {}) {
     this.url = url;
+    this.onEvent = onEvent;
     this.onClose = onClose;
     this.pending = new Map();
     this.nextId = 0;
     this.closed = false;
     this.ws = null;
+    this.scriptId = null;
+    this.inflight = 0;
   }
 
   async open() {
     this.ws = new WebSocket(this.url);
     this.ws.addEventListener('message', event => {
       try {
+        if (typeof event.data !== 'string' || event.data.length > 2097152) return;
         const msg = JSON.parse(event.data);
         if (msg.id && this.pending.has(msg.id)) {
           const item = this.pending.get(msg.id);
@@ -90,6 +97,8 @@ class CdpSession {
           clearTimeout(item.timer);
           if (msg.error) item.reject(new Error(msg.error.message || 'CDP error'));
           else item.resolve(msg.result || {});
+        } else if (msg.method) {
+          this.onEvent?.(msg);
         }
       } catch {}
     });
@@ -112,7 +121,7 @@ class CdpSession {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`CDP timeout: ${method}`));
-      }, 4000);
+      }, 6000);
       this.pending.set(id, { resolve, reject, timer });
       try {
         this.ws.send(JSON.stringify({ id, method, params }));
@@ -141,21 +150,101 @@ class CdpSession {
   }
 }
 
+const collector = new PickerMetricsCollector();
 const sessions = new Map();
 let shuttingDown = false;
 let scriptSource = '';
 
+async function handleBindingCall(session, params) {
+  if (shuttingDown || session.closed) return;
+  if (params?.name !== BINDING_NAME) return;
+  if (typeof params.payload !== 'string' || params.payload.length > 4096) return;
+
+  let req;
+  try {
+    req = JSON.parse(params.payload);
+  } catch {
+    return;
+  }
+  if (!Number.isSafeInteger(req?.id) || req.id < 1) return;
+
+  const reply = async payload => {
+    if (shuttingDown || session.closed) return;
+    try {
+      await session.send('Runtime.evaluate', {
+        expression: `window.__agHoverModelPickerBridge?.resolve(${req.id},${JSON.stringify(payload)})`,
+        ...(Number.isSafeInteger(params.executionContextId) ? { contextId: params.executionContextId } : {}),
+      });
+    } catch {}
+  };
+
+  if (session.inflight >= 6) {
+    await reply({ connection: 'stale', error: null, context: null, groups: [], quotaWindows: {}, transient: true });
+    return;
+  }
+
+  session.inflight++;
+  try {
+    if (req.type === 'metrics') {
+      const rawInput = req.input && typeof req.input === 'object' ? req.input : {};
+      const conversationId =
+        typeof rawInput.conversationId === 'string' && GUID.test(rawInput.conversationId)
+          ? rawInput.conversationId
+          : null;
+      const result = await collector.getSnapshot({
+        conversationId,
+        force: rawInput.force === true,
+        quotaRefresh: rawInput.quotaRefresh === true,
+      });
+      await reply(result);
+    } else if (req.type === 'details') {
+      const rawInput = req.input && typeof req.input === 'object' ? req.input : {};
+      const conversationId =
+        typeof rawInput.conversationId === 'string' && GUID.test(rawInput.conversationId)
+          ? rawInput.conversationId
+          : null;
+      const result = await collector.getConversationDetails({
+        conversationId,
+        force: rawInput.force === true,
+      });
+      await reply(result);
+    } else {
+      await reply({ error: 'Unsupported request' });
+    }
+  } catch (err) {
+    await reply({
+      connection: 'offline',
+      error: err?.message || 'Metrics unavailable',
+      context: null,
+      groups: [],
+      quotaWindows: {},
+      transient: true,
+    });
+  } finally {
+    session.inflight--;
+  }
+}
+
 async function attachTarget(target) {
   if (sessions.has(target.id) || shuttingDown) return;
-  const session = new CdpSession(target.webSocketDebuggerUrl, () => {
-    sessions.delete(target.id);
+  const session = new CdpSession(target.webSocketDebuggerUrl, {
+    onEvent: msg => {
+      if (msg.method === 'Runtime.bindingCalled') {
+        void handleBindingCall(session, msg.params);
+      }
+    },
+    onClose: () => {
+      sessions.delete(target.id);
+    },
   });
   sessions.set(target.id, session);
   try {
     await session.open();
     await session.send('Page.enable');
     await session.send('Runtime.enable');
-    await session.send('Page.addScriptToEvaluateOnNewDocument', { source: scriptSource });
+    await session.send('Runtime.addBinding', { name: BINDING_NAME });
+    const added = await session.send('Page.addScriptToEvaluateOnNewDocument', { source: scriptSource });
+    session.scriptId = added?.identifier || null;
     await session.send('Runtime.evaluate', { expression: scriptSource, returnByValue: false });
   } catch {
     session.close();
@@ -166,13 +255,28 @@ async function attachTarget(target) {
 async function sync() {
   if (shuttingDown) return;
   try {
-    scriptSource = await readFile(INJECTED_PATH, 'utf8');
+    const nextSource = await readFile(INJECTED_PATH, 'utf8');
+    const sourceChanged = scriptSource !== '' && nextSource !== scriptSource;
+    scriptSource = nextSource;
+
     const targets = await discoverTargets();
     const activeIds = new Set(targets.map(t => t.id));
     for (const [id, session] of sessions.entries()) {
       if (!activeIds.has(id)) {
         session.close();
         sessions.delete(id);
+      } else if (sourceChanged) {
+        try {
+          if (session.scriptId) {
+            await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: session.scriptId });
+          }
+          const added = await session.send('Page.addScriptToEvaluateOnNewDocument', { source: scriptSource });
+          session.scriptId = added?.identifier || null;
+          await session.send('Runtime.evaluate', { expression: scriptSource, returnByValue: false });
+        } catch {
+          session.close();
+          sessions.delete(id);
+        }
       }
     }
     for (const target of targets) {
@@ -189,10 +293,13 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(timer);
+  collector.dispose();
   const cleanupExpr = 'try { window.__agHoverModelPicker?.dispose?.(); } catch {}';
   await Promise.allSettled(
     Array.from(sessions.values()).map(async s => {
       try { await s.send('Runtime.evaluate', { expression: cleanupExpr }); } catch {}
+      try { if (s.scriptId) await s.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: s.scriptId }); } catch {}
+      try { await s.send('Runtime.removeBinding', { name: BINDING_NAME }); } catch {}
       s.close();
     })
   );
