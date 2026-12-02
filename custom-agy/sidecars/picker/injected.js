@@ -912,17 +912,21 @@
     /* --- Conversation Stats Sidebar & Full-Dialog Drawer --- */
     .stats-drawer {
       position: fixed;
-      top: 0;
+      top: 40px;
       right: 0;
       bottom: 0;
       width: 416px;
       max-width: 46vw;
       pointer-events: auto;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
       display: none;
       flex-direction: column;
       background: var(--hmp-bg);
       color: var(--hmp-fg);
+      border-top: 1px solid var(--hmp-border);
       border-left: 1px solid var(--hmp-border);
+      border-top-left-radius: 10px;
       box-shadow: -8px 0 28px rgba(0, 0, 0, var(--hmp-shadow-alpha));
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       font-size: 12px;
@@ -959,6 +963,8 @@
       border-bottom: 1px solid var(--hmp-sep);
       flex: none;
       user-select: none;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
     }
     .sd-title-wrap {
       display: flex;
@@ -1001,6 +1007,8 @@
       font-size: 11.5px;
       cursor: pointer;
       white-space: nowrap;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
     }
     .sd-btn:hover {
       background: var(--hmp-hover);
@@ -2493,18 +2501,19 @@
     }
     if (best) {
       const pad = 6;
+      const minTop = 40;
       const left = Math.max(pad, Math.round(best.left));
-      const top = Math.max(pad, Math.round(best.top));
+      const top = Math.max(minTop, Math.round(best.top));
       const width = Math.min(window.innerWidth - left - pad, Math.round(best.width));
-      const height = Math.min(window.innerHeight - top - pad, Math.round(best.height));
+      const height = Math.min(window.innerHeight - top - pad, Math.round(best.height - Math.max(0, minTop - best.top)));
       return { left, top, width, height };
     }
     const left = Math.min(260, Math.round(window.innerWidth * 0.16));
     return {
       left,
-      top: 12,
+      top: 40,
       width: Math.max(520, window.innerWidth - left - 12),
-      height: Math.max(320, window.innerHeight - 24),
+      height: Math.max(320, window.innerHeight - 52),
     };
   }
 
