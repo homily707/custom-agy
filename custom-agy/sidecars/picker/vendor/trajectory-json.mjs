@@ -2,7 +2,7 @@ import {budgetError} from './collection-state.mjs';
 // Incremental JSON projection for trajectory RPCs. Large prompts, tool results,
 // images and executor payloads are validated and skipped, never buffered.
 import {normalizeConversationId} from './delegation.mjs';
-const scalar='scalar',nonempty='nonempty',snippet='snippet',presence='presence',calls='calls',guid='conversationId';
+const scalar='scalar',nonempty='nonempty',snippet='snippet',argSnippet='argSnippet',presence='presence',calls='calls',guid='conversationId';
 const usage=Object.fromEntries(['inputTokens','outputTokens','responseOutputTokens','thinkingOutputTokens','cacheReadTokens','cacheWriteTokens','apiProvider','responseId','messageId','model'].map(k=>[k,scalar]));
 const duration={seconds:scalar,nanos:scalar};
 const generators={'*':{stepIndices:{'*':scalar},chatModel:{usage,model:scalar,modelDisplayName:scalar,responseModel:scalar,
@@ -10,10 +10,12 @@ const generators={'*':{stepIndices:{'*':scalar},chatModel:{usage,model:scalar,mo
  chatStartMetadata:{createdAt:scalar,contextWindowMetadata:{estimatedTokensUsed:scalar,maxContextTokens:scalar}}}}};
 const subagentResult={conversationId:guid},subagentResults={'*':subagentResult};
 const invokeSubagent={conversationId:guid,results:subagentResults};
-const toolCallInfo={name:scalar,id:scalar};
+const toolCallInfo={name:scalar,id:scalar,argumentsJson:argSnippet,arguments:argSnippet};
 const userInput={text:snippet,userResponse:snippet,items:{'*':{text:snippet}}};
+const runCommand={commandLine:argSnippet};
+const viewFile={absolutePathUri:argSnippet};
 const steps={'*':{type:scalar,metadata:{createdAt:scalar,startedAt:scalar,completedAt:scalar,toolCall:toolCallInfo},
- userInput,plannerResponse:{response:snippet,toolCalls:{'*':toolCallInfo}},invokeSubagent}};
+ userInput,plannerResponse:{response:snippet,toolCalls:{'*':toolCallInfo}},invokeSubagent,runCommand,viewFile}};
 const trajectoryMetadata={parentConversationId:guid,rootConversationId:guid,nestingDepth:scalar};
 const summary={summary:scalar,stepCount:scalar,lastModifiedTime:scalar,status:scalar,lastUserInputStepIndex:scalar,
  hasActiveChildren:scalar,hasRunningSubagents:scalar,notFullyIdle:scalar,trajectoryMetadata};
@@ -78,9 +80,13 @@ export class TrajectoryJson {
   this.token={kind:'string',key,node,buffer:'',overflow:false,escape:0,hex:'',any:false,ascii:0,other:0};
  }
  stringPart(text){
-  const t=this.token;if((t.node===nonempty||t.node===snippet)&&/\S/u.test(text)||t.node===presence&&text.length)t.any=true;
+  const t=this.token;if((t.node===nonempty||t.node===snippet||t.node===argSnippet)&&/\S/u.test(text)||t.node===presence&&text.length)t.any=true;
   if(t.node===snippet){
    if(t.buffer.length<128)t.buffer+=text.slice(0,128-t.buffer.length);
+   return;
+  }
+  if(t.node===argSnippet){
+   if(t.buffer.length<256)t.buffer+=text.slice(0,256-t.buffer.length);
    return;
   }
   if(t.node==='textEstimate'){
@@ -100,7 +106,7 @@ export class TrajectoryJson {
   if(t.key){const f=this.stack.at(-1);f.key=t.overflow?null:f.node===summaries?normalizeConversationId(t.buffer):t.buffer;f.expect='colon';return;}
   let value=DROP;
   if(t.node===nonempty)value=t.any?'1':'';
-  else if(t.node===snippet){value=t.buffer.trim()?t.buffer:(t.any?'1':'');if(value)this.charge(value.length*2);}
+  else if(t.node===snippet||t.node===argSnippet){value=t.buffer.trim()?t.buffer:(t.any?'1':'');if(value)this.charge(value.length*2);}
   else if(t.node==='textEstimate')value={tokens:Math.ceil(t.ascii/4+t.other/1.5),prefix:t.buffer};
   else if(t.node===presence)value=t.any;
   else if(t.node===guid){const id=!t.overflow&&normalizeConversationId(t.buffer);if(id){value=id;this.charge(value.length*2);}}

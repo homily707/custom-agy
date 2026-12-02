@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { copyFile, mkdir, stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -12,6 +12,11 @@ const require = createRequire(import.meta.url);
 const pricing = require('./vendor/pricing.cjs')();
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WINDOW_CACHE_FILE = 'quota-window-cache-v1.json';
+const WINDOW_CACHE_VERSION = 1;
+const WINDOW_RESET_TOLERANCE_MIN = 2;
+const WINDOW_CACHE_MAX_ACCOUNTS = 16;
+const WINDOW_CACHE_MAX_REQUESTS = 20000;
 const sha256 = value => createHash('sha256').update(String(value)).digest('hex');
 const cleanModel = value => String(value || 'Unknown').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 120);
 const parseStamp = value =>
@@ -140,8 +145,174 @@ function extractUsageRows(raw, conversationId) {
 function defaultDataDir() {
   return (
     process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR ||
-    join(homedir(), '.gemini', 'antigravity', 'sidecar_data', 'custom-agy', 'data')
+    join(homedir(), '.gemini', 'antigravity', 'sidecar_data', 'custom-agy', 'picker', 'data')
   );
+}
+
+class QuotaWindowCache {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    this.loaded = false;
+    this.dirty = false;
+    this.saveTimer = null;
+    this.saving = null;
+    this.state = { version: WINDOW_CACHE_VERSION, accounts: {} };
+  }
+
+  filePath() {
+    return this.dataDir ? join(this.dataDir, WINDOW_CACHE_FILE) : null;
+  }
+
+  async load() {
+    if (this.loaded) return;
+    this.loaded = true;
+    const path = this.filePath();
+    if (!path) return;
+    try {
+      const text = await readFile(path, 'utf8');
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.version === WINDOW_CACHE_VERSION && parsed.accounts && typeof parsed.accounts === 'object') {
+        const cleanAccounts = {};
+        for (const [identity, windows] of Object.entries(parsed.accounts)) {
+          if (!identity || !windows || typeof windows !== 'object') continue;
+          const cleanWindows = {};
+          for (const [winId, bucket] of Object.entries(windows)) {
+            if (!bucket || typeof bucket !== 'object' || !Number.isFinite(bucket.resetMinute)) continue;
+            const cleanReqs = {};
+            if (bucket.requests && typeof bucket.requests === 'object') {
+              for (const [reqId, r] of Object.entries(bucket.requests)) {
+                if (!r || typeof r !== 'object') continue;
+                if (!Number.isFinite(r.at) || !Number.isFinite(r.total) || r.total <= 0) continue;
+                const costUsd = typeof r.costUsd === 'number' && Number.isFinite(r.costUsd) && r.costUsd >= 0 ? r.costUsd : null;
+                cleanReqs[reqId] = { at: r.at, total: r.total, costUsd };
+              }
+            }
+            cleanWindows[winId] = { resetMinute: Math.round(bucket.resetMinute), requests: cleanReqs };
+          }
+          cleanAccounts[identity] = cleanWindows;
+        }
+        this.state = { version: WINDOW_CACHE_VERSION, accounts: cleanAccounts };
+      }
+    } catch {
+      // Missing or corrupted cache starts fresh.
+    }
+  }
+
+  ensureBucket(identity, spec) {
+    const key = identity || '_default';
+    let account = this.state.accounts[key];
+    if (!account) {
+      account = {};
+      this.state.accounts[key] = account;
+      const keys = Object.keys(this.state.accounts);
+      while (keys.length > WINDOW_CACHE_MAX_ACCOUNTS) {
+        const oldest = keys.shift();
+        if (oldest && oldest !== key) delete this.state.accounts[oldest];
+      }
+      this.dirty = true;
+    }
+
+    let bucket = account[spec.id];
+    if (!bucket) {
+      bucket = { resetMinute: spec.resetMinute, requests: {} };
+      account[spec.id] = bucket;
+      this.dirty = true;
+      return bucket;
+    }
+
+    if (Math.abs(bucket.resetMinute - spec.resetMinute) > WINDOW_RESET_TOLERANCE_MIN) {
+      // Cycle rolled over: drop stale requests outside the new window range.
+      const kept = {};
+      for (const [reqId, r] of Object.entries(bucket.requests)) {
+        if (r.at >= spec.startAt && r.at <= spec.endAt) {
+          kept[reqId] = r;
+        }
+      }
+      bucket.resetMinute = spec.resetMinute;
+      bucket.requests = kept;
+      this.dirty = true;
+    }
+    return bucket;
+  }
+
+  upsert(identity, spec, reqId, { at, total, costUsd }) {
+    if (!reqId || !Number.isFinite(at) || !Number.isFinite(total) || total <= 0) return;
+    if (at < spec.startAt || at > spec.endAt) return;
+    const bucket = this.ensureBucket(identity, spec);
+    const normalizedCost = typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0 ? Number(costUsd.toFixed(6)) : null;
+    const prev = bucket.requests[reqId];
+    if (!prev || total > prev.total || (prev.costUsd === null && normalizedCost !== null)) {
+      bucket.requests[reqId] = { at, total, costUsd: normalizedCost };
+      const reqKeys = Object.keys(bucket.requests);
+      if (reqKeys.length > WINDOW_CACHE_MAX_REQUESTS) {
+        reqKeys
+          .sort((a, b) => (bucket.requests[a]?.at || 0) - (bucket.requests[b]?.at || 0))
+          .slice(0, reqKeys.length - WINDOW_CACHE_MAX_REQUESTS)
+          .forEach(k => delete bucket.requests[k]);
+      }
+      this.dirty = true;
+    }
+  }
+
+  summarize(identity, spec) {
+    const bucket = this.ensureBucket(identity, spec);
+    const acc = { observedTokens: 0, observedCostUsd: 0, pricedTokens: 0, requests: 0 };
+    let pruned = false;
+    for (const [reqId, r] of Object.entries(bucket.requests)) {
+      if (r.at < spec.startAt || r.at > spec.endAt) {
+        delete bucket.requests[reqId];
+        pruned = true;
+        continue;
+      }
+      acc.observedTokens += r.total;
+      if (typeof r.costUsd === 'number' && Number.isFinite(r.costUsd)) {
+        acc.observedCostUsd += r.costUsd;
+        acc.pricedTokens += r.total;
+      }
+      acc.requests++;
+    }
+    if (pruned) this.dirty = true;
+    return acc;
+  }
+
+  scheduleSave() {
+    if (!this.dirty || !this.filePath() || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      void this.flush();
+    }, 1500);
+    this.saveTimer.unref?.();
+  }
+
+  async flush() {
+    if (!this.dirty) return;
+    const path = this.filePath();
+    if (!path) return;
+    if (this.saving) return this.saving;
+    this.dirty = false;
+    const payload = JSON.stringify(this.state);
+    this.saving = (async () => {
+      try {
+        await mkdir(this.dataDir, { recursive: true });
+        const tmp = `${path}.tmp.${randomUUID()}`;
+        await writeFile(tmp, payload, 'utf8');
+        await rename(tmp, path);
+      } catch {
+        this.dirty = true;
+      }
+    })().finally(() => {
+      this.saving = null;
+    });
+    return this.saving;
+  }
+
+  dispose() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    void this.flush();
+  }
 }
 
 function pulseCalibrationPath() {
@@ -164,6 +335,7 @@ export class PickerMetricsCollector {
     this.timeZone = timeZone;
     this.client = new AntigravityClient();
     this.estimator = new QuotaEstimator(dataDir);
+    this.windowCache = new QuotaWindowCache(dataDir);
     this.estimatorSeeded = false;
 
     this.serverPid = null;
@@ -202,7 +374,7 @@ export class PickerMetricsCollector {
         }
       }
     }
-    await this.estimator.load();
+    await Promise.all([this.estimator.load(), this.windowCache.load()]);
   }
 
   resetForIdentity(nextIdentity) {
@@ -377,6 +549,9 @@ export class PickerMetricsCollector {
           await new Promise(r => setTimeout(r, 30));
         }
         this.lastWindowSyncAt = Date.now();
+        if (this.quota?.length) {
+          this.computeQuotaWindows(this.quota);
+        }
       } catch {
         // Retry on next cycle.
       }
@@ -394,7 +569,10 @@ export class PickerMetricsCollector {
     for (const r of this.records.values()) allModels.push(r.model);
     const aliases = pricing.buildShortAliases(allModels);
 
-    const counts = {};
+    for (const spec of specs) {
+      this.windowCache.ensureBucket(this.identity, spec);
+    }
+
     for (const row of this.records.values()) {
       if (row.at === null) continue;
       const gid = classifyQuotaGroupId(groups, row.model);
@@ -404,24 +582,17 @@ export class PickerMetricsCollector {
       for (const spec of specs) {
         if (spec.groupId !== gid) continue;
         if (row.at < spec.startAt || row.at > spec.endAt) continue;
-        const acc = counts[spec.id] || (counts[spec.id] = {
-          observedTokens: 0,
-          observedCostUsd: 0,
-          pricedTokens: 0,
-          requests: 0,
+        this.windowCache.upsert(this.identity, spec, row.id, {
+          at: row.at,
+          total: row.total,
+          costUsd: cost,
         });
-        acc.observedTokens += row.total;
-        if (cost !== null) {
-          acc.observedCostUsd += cost;
-          acc.pricedTokens += row.total;
-        }
-        acc.requests++;
       }
     }
 
     const out = {};
     for (const spec of specs) {
-      const c = counts[spec.id];
+      const c = this.windowCache.summarize(this.identity, spec);
       if (!c || !c.requests) continue;
       const est = this.estimator.estimate(this.identity, spec, c, { allowUpdate: true });
       const usedFraction = typeof est.usedFraction === 'number' ? est.usedFraction : null;
@@ -447,6 +618,7 @@ export class PickerMetricsCollector {
         usedFraction,
       };
     }
+    this.windowCache.scheduleSave();
     return out;
   }
 
@@ -471,18 +643,22 @@ export class PickerMetricsCollector {
         this.lastWindowSyncAt = 0;
       }
 
-      try {
-        await this.refreshQuota(force || quotaRefresh);
-      } catch (e) {
-        connection = this.quota ? 'stale' : 'offline';
-        error = e?.message || 'Quota unavailable';
+      if (this.identity === null) {
+        await this.refreshIdentity(true).catch(() => {});
       }
 
-      if (conversationId && GUID.test(conversationId)) {
-        const conv = await this.readContext(conversationId, force);
-        context = conv?.context || null;
-        summary = conv?.summary || null;
-      }
+      const quotaTask = this.refreshQuota(force || quotaRefresh).catch(e => {
+        connection = this.quota ? 'stale' : 'offline';
+        error = e?.message || 'Quota unavailable';
+      });
+      const convTask =
+        conversationId && GUID.test(conversationId)
+          ? this.readContext(conversationId, force)
+          : Promise.resolve({ context: null, summary: null });
+
+      const [, conv] = await Promise.all([quotaTask, convTask]);
+      context = conv?.context || null;
+      summary = conv?.summary || null;
 
       this.triggerWindowSync(force);
     } catch (e) {
@@ -507,6 +683,7 @@ export class PickerMetricsCollector {
 
   dispose() {
     this.disposed = true;
+    this.windowCache.dispose();
     this.estimator.dispose();
   }
 }

@@ -1,7 +1,7 @@
-(() => {
+(function boot() {
   'use strict';
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.3.1';
   const GLOBAL_KEY = '__agHoverModelPicker';
   const BRIDGE_KEY = '__agHoverModelPickerBridge';
   const BINDING_NAME = '__agHoverModelPickerCall';
@@ -10,6 +10,10 @@
   const STATS_BAR_ATTR = 'data-ag-hmp-stats';
 
   if (window !== window.top) return;
+  if (!document.documentElement) {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+    return;
+  }
   if (window[GLOBAL_KEY]?.version === VERSION && window[GLOBAL_KEY]?.active) return;
   try { window[GLOBAL_KEY]?.dispose?.(); } catch {}
 
@@ -1907,6 +1911,13 @@
     }
     const viaFiber = fiberCascadeId(trigger);
     if (viaFiber) return viaFiber;
+    // Check sibling conversation-view containers sharing a nearby ancestor.
+    for (let scope = trigger.parentElement, hops = 0; scope && scope !== document.body && hops < 10; scope = scope.parentElement, hops++) {
+      const views = Array.from(scope.querySelectorAll('[data-testid="conversation-view"][data-cascade-id]')).filter(visibleEl);
+      const ids = [...new Set(views.map(readAttr).filter(Boolean))];
+      if (ids.length === 1) return ids[0];
+      if (ids.length > 1) break;
+    }
     const m = location.pathname.match(/\/c\/([0-9a-f-]{36})/i);
     return m && GUID.test(m[1]) ? m[1].toLowerCase() : null;
   }
@@ -2111,6 +2122,8 @@
       data: null,
       lastFetch: 0,
       pending: false,
+      pendingEpoch: 0,
+      requestEpoch: 0,
       convId: findConversationId(trigger),
     };
 
@@ -2704,7 +2717,8 @@
         for (const step of turn.steps) {
           const sr = document.createElement('tr');
           sr.className = 'step-row';
-          sr.title = `${step.actionLabel || ''} | 首 token: ${formatDuration(step.ttftSeconds)} | 模型用时: ${formatDuration(step.modelSeconds)}`;
+          const stepTitle = step.actionTitle || step.actionLabel || '';
+          sr.title = `${stepTitle} | 首 token: ${formatDuration(step.ttftSeconds)} | 模型用时: ${formatDuration(step.modelSeconds)}`;
 
           const tdStep = document.createElement('td');
           const stepCell = document.createElement('div');
@@ -2720,7 +2734,8 @@
           } else if (step.tools?.length) {
             const nTag = document.createElement('span');
             nTag.className = 'step-narrow-tag';
-            nTag.textContent = step.tools[0];
+            nTag.textContent = step.actionLabel || step.tools[0];
+            nTag.title = stepTitle;
             stepCell.appendChild(nTag);
           }
           tdStep.appendChild(stepCell);
@@ -2736,7 +2751,7 @@
           actTag.className = 'step-action-tag';
           actTag.setAttribute('data-tone', step.tools?.length ? toolBadgeTone(step.tools[0]) : 'neutral');
           actTag.textContent = step.actionLabel || '—';
-          actTag.title = step.actionLabel || '';
+          actTag.title = stepTitle;
           tdSContent.appendChild(actTag);
 
           sr.append(
@@ -2860,18 +2875,30 @@
   });
 
   async function refreshCtxEntry(entry, { force = false, quotaRefresh = false } = {}) {
-    if (!entry || !entry.host.isConnected || entry.pending) return;
-    entry.pending = true;
-    entry.lastFetch = Date.now();
+    if (!entry || !entry.host.isConnected) return;
     const convId = findConversationId(entry.trigger);
-    entry.convId = convId;
+    if (convId !== entry.convId) {
+      entry.convId = convId;
+      entry.requestEpoch++;
+      entry.pending = false;
+      entry.lastFetch = 0;
+      if (entry.data) {
+        entry.data = { ...entry.data, context: null, summary: null };
+      }
+      updateChipVisual(entry);
+    }
+    if (entry.pending && entry.pendingEpoch === entry.requestEpoch && !force && !quotaRefresh) return;
+    const epoch = entry.requestEpoch;
+    entry.pending = true;
+    entry.pendingEpoch = epoch;
+    entry.lastFetch = Date.now();
     const refreshBtn = $ctx('hmp-refresh');
     if (force && isCtxCardOpen && activeCtxEntry === entry && refreshBtn) {
       refreshBtn.setAttribute('aria-busy', 'true');
     }
     try {
       const res = await callSidecar('metrics', { conversationId: convId, force, quotaRefresh });
-      if (!entry.host.isConnected) return;
+      if (!entry.host.isConnected || entry.requestEpoch !== epoch) return;
       if (res && !res.transient) {
         entry.data = res;
       } else if (!entry.data && res) {
@@ -2886,7 +2913,9 @@
         void loadStatsDetails(entry, { force: false });
       }
     } finally {
-      entry.pending = false;
+      if (entry.pendingEpoch === epoch) {
+        entry.pending = false;
+      }
       if (refreshBtn) refreshBtn.setAttribute('aria-busy', 'false');
     }
   }
@@ -2928,7 +2957,13 @@
       const convChanged = nextConv !== entry.convId;
       if (convChanged) {
         entry.convId = nextConv;
+        entry.requestEpoch++;
+        entry.pending = false;
         entry.lastFetch = 0;
+        if (entry.data) {
+          entry.data = { ...entry.data, context: null, summary: null };
+        }
+        updateChipVisual(entry);
         if (isStatsDrawerOpen && activeStatsEntry === entry) {
           statsDetails = null;
           void loadStatsDetails(entry, { force: false });
@@ -3061,19 +3096,44 @@
     old.remove();
   }
 
-  const domObserver = new MutationObserver(() => {
-    syncCtxChips();
-  });
-  if (document.documentElement) {
-    domObserver.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['data-cascade-id', 'data-testid'],
+  let syncFrame = null;
+  const isOwnNode = node => {
+    if (!(node instanceof Node)) return false;
+    if (node === host || host.contains(node)) return true;
+    for (const entry of ctxChips.values()) {
+      if (node === entry.host || entry.host.contains(node)) return true;
+      if (entry.statsHost && (node === entry.statsHost || entry.statsHost.contains(node))) return true;
+    }
+    return false;
+  };
+  function scheduleSyncCtxChips() {
+    if (syncFrame !== null) return;
+    syncFrame = requestAnimationFrame(() => {
+      syncFrame = null;
+      syncCtxChips();
     });
   }
 
-  const pollTimer = setInterval(syncCtxChips, 2500);
+  const domObserver = new MutationObserver(records => {
+    if (records.some(r => !isOwnNode(r.target))) {
+      scheduleSyncCtxChips();
+    }
+  });
+  domObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-cascade-id', 'data-testid', 'hidden', 'inert', 'class', 'style'],
+  });
+
+  const onFocusIn = e => {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    if (!path.some(isOwnNode)) scheduleSyncCtxChips();
+  };
+  window.addEventListener('popstate', scheduleSyncCtxChips);
+  document.addEventListener('focusin', onFocusIn, true);
+
+  const pollTimer = setInterval(syncCtxChips, 2000);
   syncCtxChips();
 
   window[GLOBAL_KEY] = {
@@ -3084,6 +3144,10 @@
       hideCtxCard();
       closeStatsDrawer();
       clearInterval(pollTimer);
+      if (syncFrame !== null) {
+        cancelAnimationFrame(syncFrame);
+        syncFrame = null;
+      }
       domObserver.disconnect();
       for (const entry of ctxChips.values()) {
         entry.host.remove();
@@ -3094,7 +3158,9 @@
       document.removeEventListener('pointerout', onPointerOut, true);
       document.removeEventListener('pointerdown', onDocumentPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('resize', onWindowResizeOrScroll, true);
+      window.removeEventListener('popstate', scheduleSyncCtxChips);
       host.remove();
       try { window[BRIDGE_KEY]?.dispose?.(); } catch {}
       if (window[GLOBAL_KEY]) {

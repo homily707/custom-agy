@@ -38,6 +38,111 @@ function shortToolName(raw) {
   return aliases[name] || name.slice(0, 24);
 }
 
+const PATH_ARG_KEYS = ['Path', 'TargetFile', 'AbsolutePath', 'FilePath', 'DirectoryPath', 'SearchPath', 'path', 'file', 'uri', 'absolutePathUri'];
+const CMD_ARG_KEYS = ['CommandLine', 'commandLine', 'command', 'cmd'];
+const TEXT_ARG_KEYS = ['Query', 'query', 'Pattern', 'pattern', 'focus', 'Role', 'toolSummary', 'Url', 'url', 'Description', 'Action', 'Prompt'];
+
+function formatPathShort(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  s = s.replace(/^file:\/\//i, '');
+  try { s = decodeURIComponent(s); } catch {}
+  s = s.replace(/\/+$/, '');
+  const parts = s.split(/[\\/]/).filter(Boolean);
+  if (!parts.length) return s;
+  return parts[parts.length - 1];
+}
+
+function unescapeJsonFragment(str) {
+  return str
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\n/g, ' ')
+    .replace(/\\r/g, ' ')
+    .replace(/\\t/g, ' ')
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\');
+}
+
+function extractArgField(rawArgs, keys) {
+  if (typeof rawArgs !== 'string' || !rawArgs.trim()) return '';
+  try {
+    const obj = JSON.parse(rawArgs);
+    if (obj && typeof obj === 'object') {
+      for (const k of keys) {
+        if (typeof obj[k] === 'string' && obj[k].trim()) return obj[k].trim();
+      }
+      return '';
+    }
+  } catch {
+    // Truncated JSON snippet fallback: extract first matching string field value.
+    for (const k of keys) {
+      const re = new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`);
+      const m = re.exec(rawArgs);
+      if (m && m[1]) {
+        const val = unescapeJsonFragment(m[1]).trim();
+        if (val) return val;
+      }
+    }
+  }
+  return '';
+}
+
+function extractToolSummary(name, rawArgs, stepFallback = '') {
+  const pathVal = extractArgField(rawArgs, PATH_ARG_KEYS);
+  if (pathVal) {
+    const full = pathVal.replace(/^file:\/\//i, '');
+    return {
+      short: cleanSnippet(formatPathShort(pathVal), 36),
+      full: cleanSnippet(full, 160),
+    };
+  }
+  const cmdVal = extractArgField(rawArgs, CMD_ARG_KEYS);
+  if (cmdVal) {
+    return {
+      short: cleanSnippet(cmdVal, 36),
+      full: cleanSnippet(cmdVal, 160),
+    };
+  }
+  const textVal = extractArgField(rawArgs, TEXT_ARG_KEYS);
+  if (textVal) {
+    return {
+      short: cleanSnippet(textVal, 36),
+      full: cleanSnippet(textVal, 160),
+    };
+  }
+  if (stepFallback) {
+    const isPath = /^file:\/\//i.test(stepFallback) || /^\/[\w.-]/.test(stepFallback);
+    return {
+      short: cleanSnippet(isPath ? formatPathShort(stepFallback) : stepFallback, 36),
+      full: cleanSnippet(stepFallback.replace(/^file:\/\//i, ''), 160),
+    };
+  }
+  return { short: '', full: '' };
+}
+
+function formatToolAction(toolEntries) {
+  if (!toolEntries.length) return { actionLabel: '', actionTitle: '' };
+  const shortParts = [];
+  const fullParts = [];
+  const seenShort = new Set();
+  for (const entry of toolEntries) {
+    const sLabel = entry.short ? `${entry.name} · ${entry.short}` : entry.name;
+    const fLabel = entry.full ? `${entry.name} · ${entry.full}` : entry.name;
+    if (!seenShort.has(sLabel)) {
+      seenShort.add(sLabel);
+      shortParts.push(sLabel);
+    }
+    fullParts.push(fLabel);
+  }
+  const primary = shortParts[0];
+  const actionLabel =
+    shortParts.length === 1
+      ? primary
+      : `${primary} +${shortParts.length - 1}`;
+  const actionTitle = fullParts.slice(0, 6).join(' ; ') + (fullParts.length > 6 ? ` (+${fullParts.length - 6})` : '');
+  return { actionLabel, actionTitle };
+}
+
 function extractUserTrigger(step) {
   const ui = step?.userInput;
   if (!ui || typeof ui !== 'object') return '';
@@ -172,15 +277,21 @@ export function buildConversationStats(raw) {
       if (ts.end !== null && (endMs === null || ts.end > endMs)) endMs = ts.end;
     }
 
-    // Collect tool names and response preview from plannerResponse.
+    // Collect tool names, argument snippets, and response preview from plannerResponse.
     const tools = [];
+    const toolEntries = [];
     let responsePreview = '';
     for (const p of planners) {
       const tc = p?.plannerResponse?.toolCalls;
       if (Array.isArray(tc)) {
         for (const call of tc) {
           const name = shortToolName(call?.name);
-          if (name) tools.push(name);
+          if (name) {
+            tools.push(name);
+            const rawArgs = typeof call?.argumentsJson === 'string' ? call.argumentsJson : typeof call?.arguments === 'string' ? call.arguments : '';
+            const sum = extractToolSummary(name, rawArgs);
+            toolEntries.push({ name, short: sum.short, full: sum.full });
+          }
         }
       }
       if (!responsePreview && typeof p?.plannerResponse?.response === 'string') {
@@ -189,8 +300,15 @@ export function buildConversationStats(raw) {
     }
     if (!tools.length) {
       for (const s of linkedSteps) {
-        const name = shortToolName(s?.metadata?.toolCall?.name);
-        if (name) tools.push(name);
+        const tc = s?.metadata?.toolCall;
+        const name = shortToolName(tc?.name);
+        if (name) {
+          tools.push(name);
+          const rawArgs = typeof tc?.argumentsJson === 'string' ? tc.argumentsJson : typeof tc?.arguments === 'string' ? tc.arguments : '';
+          const fb = s?.runCommand?.commandLine || s?.viewFile?.absolutePathUri || '';
+          const sum = extractToolSummary(name, rawArgs, fb);
+          toolEntries.push({ name, short: sum.short, full: sum.full });
+        }
       }
     }
 
@@ -212,6 +330,7 @@ export function buildConversationStats(raw) {
       modelSeconds: modelSec,
       tps,
       tools,
+      toolEntries,
       responsePreview,
     });
   }
@@ -301,10 +420,18 @@ export function buildConversationStats(raw) {
           const ts = stepTimestamps(steps[sIdx]);
           if (ts.end !== null && (stepEndMs === null || ts.end > stepEndMs)) stepEndMs = ts.end;
           if (!item.tools.length) {
-            const stType = String(steps[sIdx]?.type || '');
+            const st = steps[sIdx];
+            const stType = String(st?.type || '');
             if (/SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL|INVOKE_SUBAGENT/i.test(stType)) {
-              const tName = shortToolName(steps[sIdx]?.metadata?.toolCall?.name || stType);
-              if (tName) item.tools.push(tName);
+              const tc = st?.metadata?.toolCall;
+              const tName = shortToolName(tc?.name || stType);
+              if (tName) {
+                item.tools.push(tName);
+                const rawArgs = typeof tc?.argumentsJson === 'string' ? tc.argumentsJson : typeof tc?.arguments === 'string' ? tc.arguments : '';
+                const fb = st?.runCommand?.commandLine || st?.viewFile?.absolutePathUri || '';
+                const sum = extractToolSummary(tName, rawArgs, fb);
+                item.toolEntries.push({ name: tName, short: sum.short, full: sum.full });
+              }
             }
           }
         }
@@ -347,8 +474,15 @@ export function buildConversationStats(raw) {
       }
 
       const uniqueTools = [...new Set(item.tools)];
+      const formattedTool = formatToolAction(item.toolEntries);
       const actionLabel = uniqueTools.length
-        ? uniqueTools.slice(0, 2).join(' · ') + (uniqueTools.length > 2 ? ` +${uniqueTools.length - 2}` : '')
+        ? formattedTool.actionLabel ||
+          (uniqueTools.slice(0, 2).join(' · ') + (uniqueTools.length > 2 ? ` +${uniqueTools.length - 2}` : ''))
+        : item.responsePreview
+          ? `回答 · ${item.responsePreview}`
+          : '模型响应';
+      const actionTitle = uniqueTools.length
+        ? formattedTool.actionTitle || actionLabel
         : item.responsePreview
           ? `回答 · ${item.responsePreview}`
           : '模型响应';
@@ -359,6 +493,7 @@ export function buildConversationStats(raw) {
         actionKind: uniqueTools.length ? 'tool' : 'response',
         tools: uniqueTools,
         actionLabel,
+        actionTitle,
         contextTokens: item.contextTokens,
         outputTokens: item.outputTokens,
         cacheHitRate: item.cacheHitRate,
