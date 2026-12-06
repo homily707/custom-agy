@@ -8,6 +8,7 @@ import { TrajectoryJson } from './trajectory-json.mjs';
 import { TrajectoryReader } from './trajectory-reader.mjs';
 
 const SERVICE = '/exa.language_server_pb.LanguageServerService/';
+const PRODUCT_CONVERSATION_SERVICE = '/product.v1.ConversationService/';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const validPort = value => Number.isInteger(value) && value >= 1 && value <= 65535;
 function parseEnvLoopbackPort(address) {
@@ -212,17 +213,25 @@ export class AntigravityClient {
   }
 
   async call(method, body = {}, retry = true) {
+    return this._callService(SERVICE, 'x-codeium-csrf-token', method, body, retry);
+  }
+
+  async callConversation(method, body = {}, retry = true) {
+    return this._callService(PRODUCT_CONVERSATION_SERVICE, 'x-antigravity-csrf-token', method, body, retry);
+  }
+
+  async _callService(servicePath, csrfHeader, method, body = {}, retry = true) {
     const server = await this.discover();
     try {
       return await new Promise((resolve, reject) => {
         const data = JSON.stringify(body);
-        const projection=['GetCascadeTrajectory','GetCascadeTrajectorySteps','GetCascadeTrajectoryGeneratorMetadata','GetAllCascadeTrajectories'].includes(method);
+        const projection = servicePath === SERVICE && ['GetCascadeTrajectory','GetCascadeTrajectorySteps','GetCascadeTrajectoryGeneratorMetadata','GetAllCascadeTrajectories'].includes(method);
         const started=this.now();
         const socksAgent = validPort(server.socksPort) ? this.socksAgentFactory(server.socksPort, { timeoutMs: 12000 }) : null;
         // A rejected stream destroys its socket. Do not leave that socket in
         // the shared agent where an immediate quota refresh could reuse it.
-        const req = request({ hostname: '127.0.0.1', port: server.port, method: 'POST', path: SERVICE + method, ...(socksAgent?{agent:socksAgent}:projection?{agent:false}:{}),
-          headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-codeium-csrf-token': server.csrf, 'Content-Length': Buffer.byteLength(data) } }, res => {
+        const req = request({ hostname: '127.0.0.1', port: server.port, method: 'POST', path: servicePath + method, ...(socksAgent?{agent:socksAgent}:projection?{agent:false}:{}),
+          headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', [csrfHeader]: server.csrf, 'Content-Length': Buffer.byteLength(data) } }, res => {
           const projected=projection?new TrajectoryJson():null;
           let text = '',bytes=0,failed=false;
           // Parsing can fail after the request has finished sending. Destroying
@@ -262,7 +271,7 @@ export class AntigravityClient {
     } catch (error) {
       if (error?.status === 403 && server.credentialSource === 'sidecar-env') {
         if (retry && await this.tryUpgradeFromDaemonFile(server)) {
-          return this.call(method, body, false);
+          return this._callService(servicePath, csrfHeader, method, body, false);
         }
         if (this.verifiedServer === server) {
           error.restricted = true;
@@ -280,7 +289,7 @@ export class AntigravityClient {
         this.server=null;this.verifiedServer=null;this.discoveryError=error;
         this.retryAt=Math.max(this.retryAt,this.lastScanAt+3000);
       }
-      if(retry){await this.discover();return this.call(method,body,false);}
+      if(retry){await this.discover();return this._callService(servicePath, csrfHeader, method, body, false);}
       if (error?.status === 403 && server.credentialSource === 'sidecar-env') {
         error.restricted = true;
         error.code = 'RPC_RESTRICTED';

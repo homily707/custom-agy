@@ -300,7 +300,7 @@ async function handleBindingCall(session, params) {
   if (session.contexts.size > 0 && Number.isSafeInteger(params.executionContextId) && !session.contexts.has(params.executionContextId)) {
     return;
   }
-  if (typeof params.payload !== 'string' || params.payload.length > 4096) return;
+  if (typeof params.payload !== 'string' || params.payload.length > 16384) return;
 
   let req;
   try {
@@ -357,6 +357,21 @@ async function handleBindingCall(session, params) {
         conversationId,
         force: rawInput.force === true,
       });
+      await reply(result);
+    } else if (req.type === 'get_title_config') {
+      const result = await collector.getTitleConfig();
+      await reply({ ok: true, ...result });
+    } else if (req.type === 'save_title_config') {
+      const rawInput = req.input && typeof req.input === 'object' ? req.input : {};
+      const result = await collector.saveTitleConfig(rawInput);
+      await reply({ ok: true, ...result });
+    } else if (req.type === 'regenerate_title') {
+      const rawInput = req.input && typeof req.input === 'object' ? req.input : {};
+      const conversationId =
+        typeof rawInput.conversationId === 'string' && GUID.test(rawInput.conversationId)
+          ? rawInput.conversationId
+          : null;
+      const result = await collector.regenerateSessionTitle(conversationId);
       await reply(result);
     } else {
       await reply({ error: 'Unsupported request' });

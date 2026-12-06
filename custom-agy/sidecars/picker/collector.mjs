@@ -7,6 +7,7 @@ import { AntigravityClient } from './vendor/client.mjs';
 import { quotaMetrics, requestCacheMetrics, tokenCount, trajectoryMetrics } from './vendor/metrics.mjs';
 import { QuotaEstimator } from './vendor/quota-estimator.mjs';
 import { buildConversationStats, buildConversationSummary } from './stats.mjs';
+import { SessionTitleManager } from './title-generator.mjs';
 
 const require = createRequire(import.meta.url);
 const pricing = require('./vendor/pricing.cjs')();
@@ -313,6 +314,18 @@ export class QuotaWindowCache {
     return this.saving;
   }
 
+  async getTitleConfig() {
+    return this.titleManager.getPublicConfig();
+  }
+
+  async saveTitleConfig(patch) {
+    return this.titleManager.saveConfig(patch);
+  }
+
+  async regenerateSessionTitle(conversationId) {
+    return this.titleManager.regenerateTitle(conversationId);
+  }
+
   dispose() {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
@@ -343,6 +356,10 @@ export class PickerMetricsCollector {
     this.client = new AntigravityClient();
     this.estimator = new QuotaEstimator(dataDir);
     this.windowCache = new QuotaWindowCache(dataDir);
+    this.titleManager = new SessionTitleManager({
+      client: this.client,
+      statePath: process.env.CUSTOM_AGY_TITLE_STATE_PATH || join(dataDir, 'session-titles-v1.json'),
+    });
     this.estimatorSeeded = false;
 
     this.serverPid = null;
@@ -478,6 +495,7 @@ export class PickerMetricsCollector {
 
     entry.pending = (async () => {
       const raw = await this.client.trajectory(id, { force });
+      void this.titleManager?.onTrajectory(id, raw).catch(() => {});
       const metrics = trajectoryMetrics(raw);
       const rows = extractUsageRows(raw, id);
       this.mergeRows(rows);
@@ -723,8 +741,21 @@ export class PickerMetricsCollector {
     };
   }
 
+  async getTitleConfig() {
+    return this.titleManager.getPublicConfig();
+  }
+
+  async saveTitleConfig(patch) {
+    return this.titleManager.saveConfig(patch);
+  }
+
+  async regenerateSessionTitle(conversationId) {
+    return this.titleManager.regenerateTitle(conversationId);
+  }
+
   dispose() {
     this.disposed = true;
+    this.titleManager?.dispose();
     this.windowCache.dispose();
     this.estimator.dispose();
   }

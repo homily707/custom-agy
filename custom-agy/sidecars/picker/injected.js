@@ -1,7 +1,7 @@
 (function boot() {
   'use strict';
 
-  const VERSION = '0.3.2';
+  const VERSION = '0.4.0';
   const GLOBAL_KEY = '__agHoverModelPicker';
   const BRIDGE_KEY = '__agHoverModelPickerBridge';
   const BINDING_NAME = '__agHoverModelPickerCall';
@@ -37,21 +37,21 @@
   const bridgePending = new Map();
   let bridgeSeq = 0;
 
-  function callSidecar(type, input) {
+  function callSidecar(type, input, timeoutMs = 10000) {
     return new Promise(resolve => {
       if (typeof window[BINDING_NAME] !== 'function') {
         resolve({ connection: 'offline', error: '插件后台未连接', context: null, groups: [], quotaWindows: {} });
         return;
       }
       if (bridgePending.size >= 6) {
-        resolve({ connection: 'stale', error: null, context: null, groups: [], quotaWindows: {}, transient: true });
+        resolve({ connection: 'stale', error: '请求队列已满，请稍后重试', context: null, groups: [], quotaWindows: {}, transient: true });
         return;
       }
       const id = ++bridgeSeq;
       const timer = setTimeout(() => {
         bridgePending.delete(id);
-        resolve({ connection: 'stale', error: null, context: null, groups: [], quotaWindows: {}, transient: true });
-      }, 10000);
+        resolve({ connection: 'stale', error: '后台响应超时', context: null, groups: [], quotaWindows: {}, transient: true });
+      }, timeoutMs);
       bridgePending.set(id, { resolve, timer });
       try {
         window[BINDING_NAME](JSON.stringify({ id, type, input }));
@@ -1304,6 +1304,145 @@
     .stats-drawer.expanded .sd-resize-handle {
       display: none;
     }
+    .sd-btn.active {
+      background: color-mix(in srgb, var(--hmp-accent) 18%, var(--hmp-control));
+      border-color: color-mix(in srgb, var(--hmp-accent) 55%, var(--hmp-border));
+      color: var(--hmp-accent);
+    }
+    .sd-settings {
+      padding: 14px 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--hmp-fg);
+    }
+    .sd-settings[hidden] {
+      display: none;
+    }
+    .sd-set-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--hmp-border);
+      border-radius: 8px;
+      background: var(--hmp-surface);
+      cursor: pointer;
+    }
+    .sd-set-toggle-title {
+      font-weight: 600;
+      font-size: 12.5px;
+    }
+    .sd-set-toggle-desc {
+      font-size: 11px;
+      color: var(--hmp-muted);
+      margin-top: 2px;
+    }
+    .sd-set-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .sd-set-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .sd-set-label {
+      font-size: 11px;
+      color: var(--hmp-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sd-set-input,
+    .sd-set-select,
+    .sd-set-textarea {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid var(--hmp-border);
+      background: var(--hmp-control);
+      color: var(--hmp-fg);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    .sd-set-input:focus,
+    .sd-set-select:focus,
+    .sd-set-textarea:focus {
+      border-color: var(--hmp-accent);
+    }
+    .sd-set-textarea {
+      resize: vertical;
+      min-height: 64px;
+      line-height: 1.4;
+    }
+    .sd-set-key-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .sd-set-key-row .sd-set-input {
+      flex: 1;
+    }
+    .sd-set-mini-btn {
+      appearance: none;
+      border: 1px solid var(--hmp-border);
+      background: var(--hmp-control);
+      color: var(--hmp-muted);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .sd-set-mini-btn:hover {
+      background: var(--hmp-hover);
+      color: var(--hmp-fg);
+    }
+    .sd-set-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .sd-set-save {
+      appearance: none;
+      border: 1px solid color-mix(in srgb, var(--hmp-accent) 60%, var(--hmp-border));
+      background: var(--hmp-accent);
+      color: #fff;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .sd-set-save:disabled,
+    .sd-set-mini-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .sd-set-status {
+      font-size: 11.5px;
+      color: var(--hmp-muted);
+      min-height: 16px;
+      word-break: break-word;
+    }
+    .sd-set-status.ok {
+      color: var(--hmp-good, #3fb950);
+    }
+    .sd-set-status.err {
+      color: var(--hmp-bad, #f85149);
+    }
+    }
     .sd-table tfoot td {
       position: sticky;
       bottom: 0;
@@ -1446,6 +1585,9 @@
           <svg id="hmp-sd-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>
           <span id="hmp-sd-expand-label">展开全宽</span>
         </button>
+        <button type="button" class="sd-btn icon-only" id="hmp-sd-settings" title="会话标题设置" aria-label="会话标题设置">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6Zm5.4 2.3c0-.3-.03-.6-.08-.88l1.28-1-.9-1.56-1.52.6a4.8 4.8 0 0 0-1.52-.88L10.4 2.7H8.6l-.26 1.58c-.54.17-1.05.47-1.52.88l-1.52-.6-.9 1.56 1.28 1c-.05.28-.08.58-.08.88s.03.6.08.88l-1.28 1 .9 1.56 1.52-.6c.47.41.98.71 1.52.88L8.6 13.3h1.8l.26-1.58c.54-.17 1.05-.47 1.52-.88l1.52.6.9-1.56-1.28-1c.05-.28.08-.58.08-.88Z"/></svg>
+        </button>
         <button type="button" class="sd-btn icon-only" id="hmp-sd-refresh" title="刷新统计" aria-label="刷新统计" aria-busy="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 6a5.1 5.1 0 1 0 .1 4M12.8 2.5V6H9.2"/></svg>
         </button>
@@ -1456,6 +1598,59 @@
     </header>
     <div class="sd-summary" id="hmp-sd-summary"></div>
     <div class="sd-body" id="hmp-sd-body">
+      <div class="sd-settings" id="hmp-sd-settings-pane" hidden>
+        <label class="sd-set-toggle">
+          <div>
+            <div class="sd-set-toggle-title">自动生成会话标题</div>
+            <div class="sd-set-toggle-desc">基于全部历史用户消息异步更新，不覆盖手动重命名</div>
+          </div>
+          <input type="checkbox" id="hmp-st-enabled">
+        </label>
+        <div class="sd-set-row">
+          <label class="sd-set-field">
+            <span class="sd-set-label">Provider</span>
+            <select class="sd-set-select" id="hmp-st-provider">
+              <option value="openai">OpenAI 兼容</option>
+              <option value="anthropic">Anthropic</option>
+            </select>
+          </label>
+          <label class="sd-set-field">
+            <span class="sd-set-label">Model</span>
+            <input type="text" class="sd-set-input" id="hmp-st-model" placeholder="deepseek-chat">
+          </label>
+        </div>
+        <label class="sd-set-field">
+          <span class="sd-set-label">Base URL</span>
+          <input type="text" class="sd-set-input" id="hmp-st-baseurl" placeholder="https://api.deepseek.com/v1">
+        </label>
+        <div class="sd-set-field">
+          <span class="sd-set-label"><span>API Key</span><span id="hmp-st-key-hint"></span></span>
+          <div class="sd-set-key-row">
+            <input type="password" class="sd-set-input" id="hmp-st-apikey" placeholder="sk-..." autocomplete="off">
+            <button type="button" class="sd-set-mini-btn" id="hmp-st-clear-key" title="清空已保存的 API Key">清空</button>
+          </div>
+        </div>
+        <div class="sd-set-row">
+          <label class="sd-set-field">
+            <span class="sd-set-label">防抖 (ms)</span>
+            <input type="number" class="sd-set-input" id="hmp-st-debounce" min="0" step="100" placeholder="1200">
+          </label>
+          <label class="sd-set-field">
+            <span class="sd-set-label">标题最大字节</span>
+            <input type="number" class="sd-set-input" id="hmp-st-maxbytes" min="16" step="8" placeholder="120">
+          </label>
+        </div>
+        <label class="sd-set-field">
+          <span class="sd-set-label">System Prompt（可选，留空用默认）</span>
+          <textarea class="sd-set-textarea" id="hmp-st-sysprompt" placeholder="留空使用内置多语言标题摘要提示词"></textarea>
+        </label>
+        <div class="sd-set-actions">
+          <button type="button" class="sd-set-save" id="hmp-st-save">保存配置</button>
+          <button type="button" class="sd-set-mini-btn" id="hmp-st-regen">重生成当前标题</button>
+          <button type="button" class="sd-set-mini-btn" id="hmp-st-back">返回统计</button>
+        </div>
+        <div class="sd-set-status" id="hmp-st-status"></div>
+      </div>
       <div class="sd-empty" id="hmp-sd-empty">点击刷新或等待会话数据…</div>
       <table class="sd-table" id="hmp-sd-table" hidden>
         <thead>
@@ -1880,7 +2075,7 @@
           try {
             fresh.setSelectedModel(match);
           } catch {}
-          scheduleRefresh();
+          hidePanel();
         });
         effortGroup.appendChild(btn);
       }
@@ -3005,12 +3200,14 @@
       statsFetchedSummaryFp = '';
       lastStatsRenderKey = '';
     }
-    renderStatsDrawer({ forceRender: true });
+    isTitleSettingsOpen = false;
+    applyTitleSettingsView();
     void loadStatsDetails(entry, { force: false });
   }
 
   function closeStatsDrawer() {
     isStatsDrawerOpen = false;
+    isTitleSettingsOpen = false;
     statsDrawer.classList.remove('open');
     if (activeStatsEntry) {
       activeStatsEntry.statsBtn?.classList.remove('active');
@@ -3048,9 +3245,171 @@
     renderStatsDrawer({ forceRender: true });
   });
 
+  let isTitleSettingsOpen = false;
+  let titleClearApiKey = false;
+
+  function setTitleStatus(msg, kind = '') {
+    const el = $ctx('hmp-st-status');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = 'sd-set-status' + (kind ? ` ${kind}` : '');
+  }
+
+  function applyTitleSettingsView() {
+    const settingsBtn = $ctx('hmp-sd-settings');
+    const settingsPane = $ctx('hmp-sd-settings-pane');
+    const summaryEl = $ctx('hmp-sd-summary');
+    const emptyEl = $ctx('hmp-sd-empty');
+    const tableEl = $ctx('hmp-sd-table');
+    const footerEl = statsDrawer.querySelector('.sd-footer');
+    const titleEl = statsDrawer.querySelector('.sd-title');
+    if (settingsBtn) settingsBtn.classList.toggle('active', isTitleSettingsOpen);
+    if (settingsPane) settingsPane.hidden = !isTitleSettingsOpen;
+    if (titleEl) titleEl.textContent = isTitleSettingsOpen ? '会话标题设置' : '会话统计';
+    if (isTitleSettingsOpen) {
+      if (summaryEl) summaryEl.style.display = 'none';
+      if (emptyEl) emptyEl.hidden = true;
+      if (tableEl) tableEl.hidden = true;
+      if (footerEl) footerEl.style.display = 'none';
+    } else {
+      if (summaryEl) summaryEl.style.display = '';
+      if (footerEl) footerEl.style.display = '';
+      renderStatsDrawer({ forceRender: true });
+    }
+  }
+
+  async function loadTitleConfigForm() {
+    setTitleStatus('正在读取配置…');
+    titleClearApiKey = false;
+    try {
+      const res = await callSidecar('get_title_config', {}, 5000);
+      if (!res?.ok || !res.sessionTitle) {
+        setTitleStatus(res?.error || '读取配置失败', 'err');
+        return;
+      }
+      const st = res.sessionTitle;
+      $ctx('hmp-st-enabled').checked = st.enabled === true;
+      $ctx('hmp-st-provider').value = st.provider === 'anthropic' ? 'anthropic' : 'openai';
+      $ctx('hmp-st-baseurl').value = st.baseUrl || '';
+      $ctx('hmp-st-model').value = st.model || '';
+      $ctx('hmp-st-apikey').value = '';
+      $ctx('hmp-st-apikey').placeholder = st.hasApiKey
+        ? `已保存 (${st.apiKeyMasked})，留空保持不变`
+        : 'sk-...';
+      $ctx('hmp-st-key-hint').textContent = st.hasApiKey ? st.apiKeyMasked : '未设置';
+      $ctx('hmp-st-debounce').value = String(st.debounceMs ?? 1200);
+      $ctx('hmp-st-maxbytes').value = String(st.maxTitleBytes ?? 120);
+      $ctx('hmp-st-sysprompt').value = st.systemPrompt || '';
+      setTitleStatus(res.exists ? `配置文件: ${res.configPath}` : '尚未创建配置文件，保存后自动生成');
+    } catch (err) {
+      setTitleStatus(err?.message || '读取配置异常', 'err');
+    }
+  }
+
+  $ctx('hmp-sd-settings').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    isTitleSettingsOpen = !isTitleSettingsOpen;
+    applyTitleSettingsView();
+    if (isTitleSettingsOpen) {
+      void loadTitleConfigForm();
+    }
+  });
+
+  $ctx('hmp-st-back').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    isTitleSettingsOpen = false;
+    applyTitleSettingsView();
+  });
+
+  $ctx('hmp-st-clear-key').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    titleClearApiKey = true;
+    $ctx('hmp-st-apikey').value = '';
+    $ctx('hmp-st-apikey').placeholder = '已标记清空，保存后生效';
+    $ctx('hmp-st-key-hint').textContent = '待清空';
+  });
+
+  $ctx('hmp-st-apikey').addEventListener('input', () => {
+    if ($ctx('hmp-st-apikey').value.trim()) {
+      titleClearApiKey = false;
+    }
+  });
+
+  $ctx('hmp-st-save').addEventListener('click', async e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const saveBtn = $ctx('hmp-st-save');
+    saveBtn.disabled = true;
+    setTitleStatus('正在保存…');
+    try {
+      const debounceNum = Number($ctx('hmp-st-debounce').value);
+      const maxBytesNum = Number($ctx('hmp-st-maxbytes').value);
+      const payload = {
+        enabled: $ctx('hmp-st-enabled').checked,
+        provider: $ctx('hmp-st-provider').value,
+        baseUrl: $ctx('hmp-st-baseurl').value.trim(),
+        model: $ctx('hmp-st-model').value.trim(),
+        debounceMs: Number.isInteger(debounceNum) && debounceNum >= 0 ? debounceNum : 1200,
+        maxTitleBytes: Number.isInteger(maxBytesNum) && maxBytesNum >= 16 ? maxBytesNum : 120,
+        systemPrompt: $ctx('hmp-st-sysprompt').value,
+        ...(titleClearApiKey ? { clearApiKey: true } : {}),
+        ...($ctx('hmp-st-apikey').value.trim() ? { apiKey: $ctx('hmp-st-apikey').value.trim() } : {}),
+      };
+      const res = await callSidecar('save_title_config', payload, 5000);
+      if (!res?.ok) {
+        setTitleStatus(res?.error || '保存失败', 'err');
+        return;
+      }
+      titleClearApiKey = false;
+      $ctx('hmp-st-apikey').value = '';
+      const st = res.sessionTitle || {};
+      $ctx('hmp-st-apikey').placeholder = st.hasApiKey
+        ? `已保存 (${st.apiKeyMasked})，留空保持不变`
+        : 'sk-...';
+      $ctx('hmp-st-key-hint').textContent = st.hasApiKey ? st.apiKeyMasked : '未设置';
+      setTitleStatus('已保存并生效', 'ok');
+    } catch (err) {
+      setTitleStatus(err?.message || '保存异常', 'err');
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  $ctx('hmp-st-regen').addEventListener('click', async e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const regenBtn = $ctx('hmp-st-regen');
+    const convId = (activeStatsEntry && findConversationId(activeStatsEntry.trigger)) || activeStatsEntry?.convId || statsConvId;
+    if (!convId) {
+      setTitleStatus('未识别到当前会话 ID', 'err');
+      return;
+    }
+    regenBtn.disabled = true;
+    setTitleStatus('正在生成标题…');
+    try {
+      const res = await callSidecar('regenerate_title', { conversationId: convId }, 20000);
+      if (!res?.ok) {
+        setTitleStatus(res?.error || '生成失败', 'err');
+        return;
+      }
+      setTitleStatus(`已更新标题：${res.title}`, 'ok');
+    } catch (err) {
+      setTitleStatus(err?.message || '生成异常', 'err');
+    } finally {
+      regenBtn.disabled = false;
+    }
+  });
+
   $ctx('hmp-sd-refresh').addEventListener('click', e => {
     e.preventDefault();
     e.stopPropagation();
+    if (isTitleSettingsOpen) {
+      isTitleSettingsOpen = false;
+      applyTitleSettingsView();
+    }
     if (activeStatsEntry) {
       void loadStatsDetails(activeStatsEntry, { force: true });
     }

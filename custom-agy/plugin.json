@@ -2,5 +2,5 @@
   "name": "custom-agy",
   "displayName": "Custom AGY",
   "description": "Lightweight Antigravity Desktop UI enhancement: hover model selector with Orchestrator submenu and effort row, ctx ring with USD-estimated quota hover card, and clickable session stats sidebar/full-dialog panel.",
-  "version": "0.3.2"
+  "version": "0.4.0"
 }
