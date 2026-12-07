@@ -25,14 +25,21 @@ const parseStamp = value =>
     ? Date.parse(value)
     : null;
 
+const dateFormatters = new Map();
+
 function dateKey(ms, timeZone = 'Asia/Shanghai') {
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(ms);
+    let fmt = dateFormatters.get(timeZone);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      dateFormatters.set(timeZone, fmt);
+    }
+    const parts = fmt.formatToParts(ms);
     const get = key => parts.find(p => p.type === key)?.value || '00';
     return `${get('year')}-${get('month')}-${get('day')}`;
   } catch {
@@ -373,6 +380,8 @@ export class PickerMetricsCollector {
 
     this.contextCache = new Map(); // conversationId -> { context, updatedAt, pending }
     this.records = new Map(); // requestId -> row
+    this.recordsVersion = 0;
+    this.quotaWindowsCache = { key: null, value: {} };
     this.scannedFingerprints = new Map(); // conversationId -> fingerprint
     this.windowSyncPending = null;
     this.lastWindowSyncAt = 0;
@@ -419,6 +428,8 @@ export class PickerMetricsCollector {
     this.quotaAt = 0;
     this.contextCache.clear();
     this.records.clear();
+    this.recordsVersion++;
+    this.quotaWindowsCache = { key: null, value: {} };
     this.scannedFingerprints.clear();
     this.lastWindowSyncAt = 0;
     this.client.resetTrajectories?.();
@@ -426,7 +437,7 @@ export class PickerMetricsCollector {
   }
 
   async refreshIdentity(force = false) {
-    if (!force && this.identityAt > 0 && Date.now() - this.identityAt < 5000) return false;
+    if (!force && this.identityAt > 0 && Date.now() - this.identityAt < 60000) return false;
     if (this.identityPending) return this.identityPending;
     this.identityPending = (async () => {
       const user = await this.client.call('GetUserStatus');
@@ -441,7 +452,7 @@ export class PickerMetricsCollector {
 
   async refreshQuota(force = false) {
     let checked = false;
-    if (!force && this.quota && Date.now() - this.quotaAt < 60000) {
+    if (!force && this.quota && Date.now() - this.quotaAt < 180000) {
       if (this.quotaPending) return this.quotaPending;
       const changed = await this.refreshIdentity(false);
       if (!changed && this.quota) return;
@@ -463,19 +474,25 @@ export class PickerMetricsCollector {
   mergeRows(rows) {
     if (!Array.isArray(rows) || !rows.length) return;
     const cutoff = Date.now() - 8 * 86400 * 1000;
+    let changed = false;
     for (const row of rows) {
       if (row.at !== null && row.at < cutoff) continue;
       const prev = this.records.get(row.id);
       if (!prev || row.total > prev.total) {
         this.records.set(row.id, row);
+        changed = true;
       }
     }
     if (this.records.size > 20000) {
       for (const [id, row] of this.records) {
         if (this.records.size <= 16000) break;
-        if (row.at !== null && row.at < cutoff) this.records.delete(id);
+        if (row.at !== null && row.at < cutoff) {
+          this.records.delete(id);
+          changed = true;
+        }
       }
     }
+    if (changed) this.recordsVersion++;
   }
 
   async readContext(conversationId, force = false) {
@@ -483,7 +500,7 @@ export class PickerMetricsCollector {
     const id = conversationId.toLowerCase();
     let entry = this.contextCache.get(id);
     if (entry?.pending) return entry.pending;
-    if (!force && entry && Date.now() - entry.updatedAt < 1800) {
+    if (!force && entry && Date.now() - entry.updatedAt < 8000) {
       return { context: entry.context, summary: entry.summary };
     }
     entry ||= { context: null, summary: null, updatedAt: 0, pending: null };
@@ -543,7 +560,7 @@ export class PickerMetricsCollector {
 
   triggerWindowSync(force = false) {
     if (this.disposed || this.windowSyncPending) return;
-    if (!force && Date.now() - this.lastWindowSyncAt < 45000) return;
+    if (!force && Date.now() - this.lastWindowSyncAt < 300000) return;
     const startIdentity = this.identity;
     this.windowSyncPending = (async () => {
       try {
@@ -622,6 +639,10 @@ export class PickerMetricsCollector {
 
   computeQuotaWindows(groups) {
     if (!Array.isArray(groups) || !groups.length) return {};
+    const cacheKey = `${this.identity || ''}|${this.recordsVersion}|${this.quotaAt}`;
+    if (this.quotaWindowsCache.key === cacheKey) {
+      return this.quotaWindowsCache.value;
+    }
     const specs = buildQuotaWindowSpecs(groups);
     if (!specs.length) return {};
 
@@ -679,6 +700,7 @@ export class PickerMetricsCollector {
       };
     }
     this.windowCache.scheduleSave();
+    this.quotaWindowsCache = { key: cacheKey, value: out };
     return out;
   }
 
@@ -699,6 +721,8 @@ export class PickerMetricsCollector {
         this.identityAt = 0;
         this.contextCache.clear();
         this.records.clear();
+        this.recordsVersion++;
+        this.quotaWindowsCache = { key: null, value: {} };
         this.scannedFingerprints.clear();
         this.lastWindowSyncAt = 0;
       }

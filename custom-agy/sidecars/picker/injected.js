@@ -3567,7 +3567,7 @@
           void loadStatsDetails(entry, { force: false });
         }
       }
-      const interval = document.hidden ? 12000 : 3000;
+      const interval = document.hidden ? 60000 : isCtxCardOpen || isStatsDrawerOpen ? 10000 : 15000;
       if (convChanged || Date.now() - entry.lastFetch > interval) {
         void refreshCtxEntry(entry);
       }
@@ -3694,7 +3694,7 @@
     old.remove();
   }
 
-  let syncFrame = null;
+  let syncTimer = null;
   const isOwnNode = node => {
     if (!(node instanceof Node)) return false;
     if (node === host || host.contains(node)) return true;
@@ -3704,34 +3704,43 @@
     }
     return false;
   };
-  function scheduleSyncCtxChips() {
-    if (syncFrame !== null) return;
-    syncFrame = requestAnimationFrame(() => {
-      syncFrame = null;
-      syncCtxChips();
-    });
+  function scheduleSyncCtxChips(delay = 250) {
+    if (document.hidden) return;
+    if (syncTimer !== null) return;
+    syncTimer = setTimeout(() => {
+      syncTimer = null;
+      if (!document.hidden) syncCtxChips();
+    }, delay);
   }
 
   const domObserver = new MutationObserver(records => {
+    if (document.hidden) return;
     if (records.some(r => !isOwnNode(r.target))) {
-      scheduleSyncCtxChips();
+      scheduleSyncCtxChips(250);
     }
   });
   domObserver.observe(document.documentElement, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['data-cascade-id', 'data-testid', 'hidden', 'inert', 'class', 'style'],
+    attributeFilter: ['data-cascade-id', 'data-testid', 'hidden', 'inert'],
   });
 
   const onFocusIn = e => {
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-    if (!path.some(isOwnNode)) scheduleSyncCtxChips();
+    if (!path.some(isOwnNode)) scheduleSyncCtxChips(100);
   };
-  window.addEventListener('popstate', scheduleSyncCtxChips);
+  const onVisibilityChange = () => {
+    if (!document.hidden) scheduleSyncCtxChips(50);
+  };
+  const onPopState = () => scheduleSyncCtxChips(50);
+  window.addEventListener('popstate', onPopState);
   document.addEventListener('focusin', onFocusIn, true);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
-  const pollTimer = setInterval(syncCtxChips, 2000);
+  const pollTimer = setInterval(() => {
+    if (!document.hidden) syncCtxChips();
+  }, 10000);
   syncCtxChips();
 
   window[GLOBAL_KEY] = {
@@ -3743,9 +3752,9 @@
       onSidebarResizeEnd();
       closeStatsDrawer();
       clearInterval(pollTimer);
-      if (syncFrame !== null) {
-        cancelAnimationFrame(syncFrame);
-        syncFrame = null;
+      if (syncTimer !== null) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
       }
       domObserver.disconnect();
       for (const entry of ctxChips.values()) {
@@ -3758,8 +3767,9 @@
       document.removeEventListener('pointerdown', onDocumentPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', onWindowResizeOrScroll, true);
-      window.removeEventListener('popstate', scheduleSyncCtxChips);
+      window.removeEventListener('popstate', onPopState);
       host.remove();
       try { window[BRIDGE_KEY]?.dispose?.(); } catch {}
       if (window[GLOBAL_KEY]) {

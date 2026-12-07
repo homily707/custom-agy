@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -173,6 +173,7 @@ const sessions = new Map();
 let shuttingDown = false;
 let syncing = false;
 let scriptSource = '';
+let scriptStatKey = '';
 
 function latestContextId(session) {
   let latest = null;
@@ -487,9 +488,15 @@ async function sync() {
   if (shuttingDown || syncing) return;
   syncing = true;
   try {
-    const nextSource = await readFile(INJECTED_PATH, 'utf8');
-    const sourceChanged = scriptSource !== '' && nextSource !== scriptSource;
-    scriptSource = nextSource;
+    let sourceChanged = false;
+    const st = await stat(INJECTED_PATH);
+    const nextStatKey = `${st.mtimeMs}:${st.size}`;
+    if (!scriptSource || nextStatKey !== scriptStatKey) {
+      const nextSource = await readFile(INJECTED_PATH, 'utf8');
+      sourceChanged = scriptSource !== '' && nextSource !== scriptSource;
+      scriptSource = nextSource;
+      scriptStatKey = nextStatKey;
+    }
 
     const targets = await discoverTargets();
     const targetById = new Map(targets.map(t => [t.id, t]));
@@ -532,4 +539,4 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 await sync();
-const timer = setInterval(sync, 5000);
+const timer = setInterval(sync, 15000);
