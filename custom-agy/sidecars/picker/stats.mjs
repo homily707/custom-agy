@@ -1,5 +1,50 @@
+import { createRequire } from 'node:module';
 import { requestCacheMetrics, seconds, tokenCount, trajectoryMetrics } from './vendor/metrics.mjs';
 import { classifyRates } from './vendor/rate-quality.mjs';
+
+const require = createRequire(import.meta.url);
+const pricing = require('./vendor/pricing.cjs')();
+
+const dateFormatters = new Map();
+
+export function dateKey(ms, timeZone = 'Asia/Shanghai') {
+  if (!Number.isFinite(ms)) return new Date().toISOString().slice(0, 10);
+  try {
+    let fmt = dateFormatters.get(timeZone);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      dateFormatters.set(timeZone, fmt);
+    }
+    const parts = fmt.formatToParts(ms);
+    const get = key => parts.find(p => p.type === key)?.value || '00';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+export function sumUsageRowsCostUsd(rows, { timeZone = 'Asia/Shanghai', aliases = null } = {}) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const resolvedAliases = aliases || pricing.buildShortAliases(rows.map(r => r?.model).filter(Boolean));
+  const fallbackDay = dateKey(Date.now(), timeZone);
+  let totalCost = 0;
+  let hasPriced = false;
+  for (const row of rows) {
+    if (!row) continue;
+    const day = typeof row.at === 'number' && Number.isFinite(row.at) ? dateKey(row.at, timeZone) : fallbackDay;
+    const cost = pricing.requestCostUsd(row, day, resolvedAliases);
+    if (typeof cost === 'number' && Number.isFinite(cost)) {
+      totalCost += cost;
+      hasPriced = true;
+    }
+  }
+  return hasPriced ? Number(totalCost.toFixed(6)) : null;
+}
 
 const parseStamp = value =>
   typeof value === 'string' && /^20\d\d-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value))
@@ -336,7 +381,7 @@ function stepTimestamps(step) {
   return { start, end };
 }
 
-export function buildConversationSummary(metrics) {
+export function buildConversationSummary(metrics, extra = {}) {
   if (!metrics) return null;
   const tokens = metrics.tokens || metrics.cache || {};
   const totalTokens =
@@ -351,6 +396,10 @@ export function buildConversationSummary(metrics) {
   const tps =
     typeof metrics.tps === 'number' && Number.isFinite(metrics.tps) && metrics.tps > 0
       ? Math.round(metrics.tps * 10) / 10
+      : null;
+  const costUsd =
+    typeof extra?.costUsd === 'number' && Number.isFinite(extra.costUsd) && extra.costUsd >= 0
+      ? Number(extra.costUsd.toFixed(6))
       : null;
 
   return {
@@ -367,13 +416,14 @@ export function buildConversationSummary(metrics) {
     totalTokens,
     outputTokens: Number.isFinite(tokens.outputTokens) ? tokens.outputTokens : null,
     cacheHitRate: hitRate,
+    costUsd,
     ttftSeconds: typeof metrics.ttftSeconds === 'number' && Number.isFinite(metrics.ttftSeconds) ? metrics.ttftSeconds : null,
     modelSeconds: typeof metrics.modelSeconds === 'number' && Number.isFinite(metrics.modelSeconds) ? metrics.modelSeconds : null,
     streamingSeconds: typeof metrics.streamingSeconds === 'number' && Number.isFinite(metrics.streamingSeconds) ? metrics.streamingSeconds : null,
   };
 }
 
-export function buildConversationStats(raw) {
+export function buildConversationStats(raw, { timeZone = 'Asia/Shanghai', aliases = null } = {}) {
   const metrics = trajectoryMetrics(raw || {});
   const summary = buildConversationSummary(metrics);
   const trajectory = raw?.trajectory || {};
@@ -547,6 +597,14 @@ export function buildConversationStats(raw) {
       tools,
       toolEntries,
       responsePreview,
+      costRow: {
+        at: startMs,
+        model: chat.modelDisplayName || chat.responseModel || usage.model || chat.model || '',
+        uncached: cache?.uncachedTokens ?? tokenCount(usage.inputTokens) ?? 0,
+        cacheRead: tokenCount(usage.cacheReadTokens) ?? 0,
+        cacheWrite: tokenCount(usage.cacheWriteTokens) ?? 0,
+        output,
+      },
     });
   }
 
@@ -887,12 +945,14 @@ export function buildConversationStats(raw) {
   const totalTtftSeconds = turns.reduce((acc, t) => acc + (t.ttftSeconds ?? 0), 0);
   const hasAnyTtft = turns.some(t => t.ttftSeconds !== null);
   const latestContextTokens = [...turns].reverse().find(t => t.contextTokens !== null)?.contextTokens ?? null;
+  const costUsd = sumUsageRowsCostUsd(reqItems.map(item => item.costRow), { timeZone, aliases });
 
   return {
     summary: {
       ...summary,
       rounds: turns.length || summary.rounds,
       steps: reqItems.length || summary.steps,
+      costUsd,
       totalSeconds: grandTotalSeconds > 0 ? grandTotalSeconds : summary.modelSeconds,
       totalTtftSeconds: hasAnyTtft ? totalTtftSeconds : null,
       latestContextTokens,

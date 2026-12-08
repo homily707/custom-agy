@@ -374,6 +374,22 @@ async function handleBindingCall(session, params) {
           : null;
       const result = await collector.regenerateSessionTitle(conversationId);
       await reply(result);
+    } else if (req.type === 'get_session_summary') {
+      const rawInput = req.input && typeof req.input === 'object' ? req.input : {};
+      const conversationId =
+        typeof rawInput.conversationId === 'string' && GUID.test(rawInput.conversationId)
+          ? rawInput.conversationId
+          : null;
+      const result = await collector.getSessionSummary(conversationId);
+      await reply(result);
+    } else if (req.type === 'generate_session_summary') {
+      const rawInput = req.input && typeof req.input === 'object' ? req.input : {};
+      const conversationId =
+        typeof rawInput.conversationId === 'string' && GUID.test(rawInput.conversationId)
+          ? rawInput.conversationId
+          : null;
+      const result = await collector.generateSessionSummary(conversationId);
+      await reply(result);
     } else {
       await reply({ error: 'Unsupported request' });
     }

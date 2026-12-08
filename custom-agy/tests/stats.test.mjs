@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TrajectoryJson } from '../sidecars/picker/vendor/trajectory-json.mjs';
-import { buildConversationStats, classifyBashCommand } from '../sidecars/picker/stats.mjs';
+import { buildConversationStats, classifyBashCommand, sumUsageRowsCostUsd } from '../sidecars/picker/stats.mjs';
 import { QuotaWindowCache } from '../sidecars/picker/collector.mjs';
 
 test('TrajectoryJson retains bounded user/response snippets and tool call names/args', () => {
@@ -354,5 +354,45 @@ test('classifyBashCommand distinguishes readonly explore, verify, git mutate, fi
   assert.equal(classifyBashCommand('git add -A && git commit -m "feat"'), 'git');
   assert.equal(classifyBashCommand('node --check a.mjs && git commit -m "ok"'), 'git');
   assert.equal(classifyBashCommand('npm install lodash'), 'exec');
+});
+
+test('buildConversationStats and sumUsageRowsCostUsd compute session costUsd for priced models and null for unpriced', () => {
+  const raw = {
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: {
+      cascadeId: 'cost-1',
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-08T10:00:00.000Z' }, userInput: { items: [{ text: 'hi' }] } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-08T10:00:01.000Z' }, plannerResponse: { response: 'ok' } },
+      ],
+      generatorMetadata: [
+        {
+          stepIndices: [1],
+          chatModel: {
+            modelDisplayName: 'Gemini 4 Hydrogen (Medium)',
+            chatStartMetadata: { createdAt: '2026-12-08T10:00:00.000Z' },
+            timeToFirstToken: '1s',
+            streamingDuration: '1s',
+            usage: {
+              responseId: 'resp-cost-1',
+              apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+              inputTokens: 100000,
+              cacheReadTokens: 1000000,
+              cacheWriteTokens: 0,
+              outputTokens: 10000,
+            },
+          },
+        },
+      ],
+    },
+  };
+
+  const stats = buildConversationStats(raw);
+  assert.equal(stats.summary.costUsd, 0.3);
+
+  assert.equal(
+    sumUsageRowsCostUsd([{ at: Date.parse('2026-12-08T10:00:00.000Z'), model: 'Unknown-Model-X', uncached: 1000, cacheRead: 0, cacheWrite: 0, output: 500 }]),
+    null
+  );
 });
 

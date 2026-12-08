@@ -8,6 +8,7 @@
   const HOST_ATTR = 'data-ag-hover-model-picker';
   const CTX_CHIP_ATTR = 'data-ag-hmp-ctx';
   const STATS_BAR_ATTR = 'data-ag-hmp-stats';
+  const SUMMARY_BTN_ATTR = 'data-ag-hmp-summary';
 
   if (window !== window.top) return;
   if (!document.documentElement) {
@@ -1444,6 +1445,167 @@
     .sd-set-status.err {
       color: var(--hmp-bad, #f85149);
     }
+    .sd-set-card {
+      border: 1px solid var(--hmp-border);
+      border-radius: 9px;
+      background: var(--hmp-surface);
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sd-set-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sd-set-card-title {
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--hmp-fg);
+    }
+    .sd-set-card-desc {
+      font-size: 11px;
+      color: var(--hmp-muted);
+      line-height: 1.4;
+    }
+    .sd-set-summary-meta {
+      font-size: 11px;
+      color: var(--hmp-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .sd-set-summary-text {
+      width: 100%;
+      min-height: 170px;
+      max-height: 360px;
+      box-sizing: border-box;
+      border: 1px solid var(--hmp-border);
+      background: var(--hmp-control);
+      color: var(--hmp-fg);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      resize: vertical;
+      outline: none;
+    }
+    .summary-popover {
+      position: fixed;
+      pointer-events: auto;
+      z-index: 2147483647;
+      width: min(560px, calc(100vw - 24px));
+      height: min(480px, 68vh);
+      max-height: min(480px, 68vh);
+      display: none;
+      flex-direction: column;
+      border-radius: 11px;
+      border: 1px solid var(--hmp-border, rgba(128, 128, 128, 0.25));
+      background: var(--hmp-bg, #ffffff);
+      color: var(--hmp-fg, #1f2328);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, var(--hmp-shadow-alpha, 0.24));
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      font-size: 12px;
+      overflow: hidden;
+    }
+    .summary-popover.open {
+      display: flex;
+    }
+    .sum-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--hmp-sep, rgba(128, 128, 128, 0.14));
+      background: var(--hmp-control, rgba(128, 128, 128, 0.06));
+      flex-shrink: 0;
+    }
+    .sum-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .sum-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .sum-meta {
+      font-size: 11px;
+      color: var(--hmp-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .sum-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .sum-btn {
+      appearance: none;
+      border: 1px solid var(--hmp-border);
+      background: var(--hmp-control);
+      color: var(--hmp-fg);
+      border-radius: 6px;
+      padding: 4px 9px;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .sum-btn:hover:not(:disabled) {
+      background: var(--hmp-hover);
+    }
+    .sum-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .sum-btn.primary {
+      border-color: color-mix(in srgb, var(--hmp-accent) 55%, var(--hmp-border));
+      background: color-mix(in srgb, var(--hmp-accent) 18%, var(--hmp-control));
+      color: var(--hmp-accent);
+    }
+    .sum-status {
+      padding: 6px 12px 0;
+      font-size: 11px;
+      color: var(--hmp-muted);
+      min-height: 18px;
+    }
+    .sum-status.err {
+      color: var(--hmp-bad, #f85149);
+    }
+    .sum-status.ok {
+      color: var(--hmp-good, #3fb950);
+    }
+    .sum-text {
+      flex: 1 1 0;
+      width: 100%;
+      min-height: 0;
+      box-sizing: border-box;
+      border: 0;
+      background: transparent;
+      color: var(--hmp-fg);
+      padding: 8px 12px 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      font-size: 12px;
+      line-height: 1.55;
+      resize: none;
+      outline: none;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .sum-text::-webkit-scrollbar {
+      width: 6px;
+    }
+    .sum-text::-webkit-scrollbar-thumb {
+      background: var(--hmp-border);
+      border-radius: 999px;
     }
     .sd-table tfoot td {
       position: sticky;
@@ -1850,7 +2012,7 @@
           <svg id="hmp-sd-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>
           <span id="hmp-sd-expand-label">展开全宽</span>
         </button>
-        <button type="button" class="sd-btn icon-only" id="hmp-sd-settings" title="会话标题设置" aria-label="会话标题设置">
+        <button type="button" class="sd-btn icon-only" id="hmp-sd-settings" title="Provider 与会话工具" aria-label="Provider 与会话工具">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6Zm5.4 2.3c0-.3-.03-.6-.08-.88l1.28-1-.9-1.56-1.52.6a4.8 4.8 0 0 0-1.52-.88L10.4 2.7H8.6l-.26 1.58c-.54.17-1.05.47-1.52.88l-1.52-.6-.9 1.56 1.28 1c-.05.28-.08.58-.08.88s.03.6.08.88l-1.28 1 .9 1.56 1.52-.6c.47.41.98.71 1.52.88L8.6 13.3h1.8l.26-1.58c.54-.17 1.05-.47 1.52-.88l1.52.6.9-1.56-1.28-1c.05-.28.08-.58.08-.88Z"/></svg>
         </button>
         <button type="button" class="sd-btn icon-only" id="hmp-sd-refresh" title="刷新统计" aria-label="刷新统计" aria-busy="false">
@@ -1864,57 +2026,85 @@
     <div class="sd-summary" id="hmp-sd-summary"></div>
     <div class="sd-body" id="hmp-sd-body">
       <div class="sd-settings" id="hmp-sd-settings-pane" hidden>
-        <label class="sd-set-toggle">
-          <div>
-            <div class="sd-set-toggle-title">自动生成会话标题</div>
-            <div class="sd-set-toggle-desc">基于全部历史用户消息异步更新，不覆盖手动重命名</div>
+        <section class="sd-set-card">
+          <div class="sd-set-card-head">
+            <div>
+              <div class="sd-set-card-title">共用自定义 Provider</div>
+              <div class="sd-set-card-desc">会话标题与会话总结共用此模型配置</div>
+            </div>
+            <button type="button" class="sd-set-mini-btn" id="hmp-st-back">返回统计</button>
           </div>
-          <input type="checkbox" id="hmp-st-enabled">
-        </label>
-        <div class="sd-set-row">
-          <label class="sd-set-field">
-            <span class="sd-set-label">Provider</span>
-            <select class="sd-set-select" id="hmp-st-provider">
-              <option value="openai">OpenAI 兼容</option>
-              <option value="anthropic">Anthropic</option>
-            </select>
-          </label>
-          <label class="sd-set-field">
-            <span class="sd-set-label">Model</span>
-            <input type="text" class="sd-set-input" id="hmp-st-model" placeholder="deepseek-chat">
-          </label>
-        </div>
-        <label class="sd-set-field">
-          <span class="sd-set-label">Base URL</span>
-          <input type="text" class="sd-set-input" id="hmp-st-baseurl" placeholder="https://api.deepseek.com/v1">
-        </label>
-        <div class="sd-set-field">
-          <span class="sd-set-label"><span>API Key</span><span id="hmp-st-key-hint"></span></span>
-          <div class="sd-set-key-row">
-            <input type="password" class="sd-set-input" id="hmp-st-apikey" placeholder="sk-..." autocomplete="off">
-            <button type="button" class="sd-set-mini-btn" id="hmp-st-clear-key" title="清空已保存的 API Key">清空</button>
+          <div class="sd-set-row">
+            <label class="sd-set-field">
+              <span class="sd-set-label">Provider</span>
+              <select class="sd-set-select" id="hmp-st-provider">
+                <option value="openai">OpenAI 兼容</option>
+                <option value="anthropic">Anthropic</option>
+              </select>
+            </label>
+            <label class="sd-set-field">
+              <span class="sd-set-label">Model</span>
+              <input type="text" class="sd-set-input" id="hmp-st-model" placeholder="deepseek-chat">
+            </label>
           </div>
-        </div>
-        <div class="sd-set-row">
           <label class="sd-set-field">
-            <span class="sd-set-label">防抖 (ms)</span>
-            <input type="number" class="sd-set-input" id="hmp-st-debounce" min="0" step="100" placeholder="1200">
+            <span class="sd-set-label">Base URL</span>
+            <input type="text" class="sd-set-input" id="hmp-st-baseurl" placeholder="https://api.deepseek.com/v1">
           </label>
+          <div class="sd-set-field">
+            <span class="sd-set-label"><span>API Key</span><span id="hmp-st-key-hint"></span></span>
+            <div class="sd-set-key-row">
+              <input type="password" class="sd-set-input" id="hmp-st-apikey" placeholder="sk-..." autocomplete="off">
+              <button type="button" class="sd-set-mini-btn" id="hmp-st-clear-key" title="清空已保存的 API Key">清空</button>
+            </div>
+          </div>
+          <div class="sd-set-actions">
+            <button type="button" class="sd-set-save" id="hmp-st-save">保存配置</button>
+          </div>
+          <div class="sd-set-status" id="hmp-st-status"></div>
+        </section>
+
+        <section class="sd-set-card">
+          <label class="sd-set-toggle" style="padding:0;border:0;background:transparent;">
+            <div>
+              <div class="sd-set-toggle-title">自动会话标题</div>
+              <div class="sd-set-toggle-desc">基于全部历史用户消息异步更新，不覆盖手动重命名</div>
+            </div>
+            <input type="checkbox" id="hmp-st-enabled">
+          </label>
+          <div class="sd-set-row">
+            <label class="sd-set-field">
+              <span class="sd-set-label">防抖 (ms)</span>
+              <input type="number" class="sd-set-input" id="hmp-st-debounce" min="0" step="100" placeholder="1200">
+            </label>
+            <label class="sd-set-field">
+              <span class="sd-set-label">标题最大字节</span>
+              <input type="number" class="sd-set-input" id="hmp-st-maxbytes" min="16" step="8" placeholder="120">
+            </label>
+          </div>
           <label class="sd-set-field">
-            <span class="sd-set-label">标题最大字节</span>
-            <input type="number" class="sd-set-input" id="hmp-st-maxbytes" min="16" step="8" placeholder="120">
+            <span class="sd-set-label">System Prompt（可选，留空用默认）</span>
+            <textarea class="sd-set-textarea" id="hmp-st-sysprompt" placeholder="留空使用内置多语言标题摘要提示词"></textarea>
           </label>
-        </div>
-        <label class="sd-set-field">
-          <span class="sd-set-label">System Prompt（可选，留空用默认）</span>
-          <textarea class="sd-set-textarea" id="hmp-st-sysprompt" placeholder="留空使用内置多语言标题摘要提示词"></textarea>
-        </label>
-        <div class="sd-set-actions">
-          <button type="button" class="sd-set-save" id="hmp-st-save">保存配置</button>
-          <button type="button" class="sd-set-mini-btn" id="hmp-st-regen">重生成当前标题</button>
-          <button type="button" class="sd-set-mini-btn" id="hmp-st-back">返回统计</button>
-        </div>
-        <div class="sd-set-status" id="hmp-st-status"></div>
+          <div class="sd-set-actions">
+            <button type="button" class="sd-set-mini-btn" id="hmp-st-regen">重生成当前标题</button>
+          </div>
+        </section>
+
+        <section class="sd-set-card">
+          <div class="sd-set-card-head">
+            <div>
+              <div class="sd-set-card-title">会话总结 (Handoff)</div>
+              <div class="sd-set-summary-meta" id="hmp-sum-set-meta">暂无已保存总结</div>
+            </div>
+            <div class="sd-set-actions" style="margin-top:0;">
+              <button type="button" class="sd-set-mini-btn" id="hmp-sum-set-copy">复制</button>
+              <button type="button" class="sd-set-mini-btn" id="hmp-sum-set-regen">生成</button>
+            </div>
+          </div>
+          <textarea class="sd-set-summary-text" id="hmp-sum-set-text" readonly placeholder="点击对话框的“总结”按钮或此处的“重新生成”，将基于完整会话与工具调用过程生成并持久化展示在此处。"></textarea>
+          <div class="sd-set-status" id="hmp-sum-set-status"></div>
+        </section>
       </div>
       <div class="sd-empty" id="hmp-sd-empty">点击刷新或等待会话数据…</div>
       <table class="sd-table" id="hmp-sd-table" hidden>
@@ -1945,7 +2135,28 @@
     </footer>
   `;
 
-  shadow.append(style, panel, submenu, ctxCard, statsDrawer);
+  // --- Session Summary Popover DOM -----------------------------------------
+  const summaryPopover = document.createElement('div');
+  summaryPopover.className = 'summary-popover';
+  summaryPopover.setAttribute('role', 'dialog');
+  summaryPopover.setAttribute('aria-label', '会话总结');
+  summaryPopover.innerHTML = `
+    <div class="sum-head">
+      <div class="sum-title-wrap">
+        <strong class="sum-title">会话总结 (Handoff)</strong>
+        <span class="sum-meta" id="hmp-sum-pop-meta">—</span>
+      </div>
+      <div class="sum-actions">
+        <button type="button" class="sum-btn primary" id="hmp-sum-pop-regen">生成</button>
+        <button type="button" class="sum-btn" id="hmp-sum-pop-copy">复制</button>
+        <button type="button" class="sum-btn" id="hmp-sum-pop-close" title="关闭" aria-label="关闭">×</button>
+      </div>
+    </div>
+    <div class="sum-status" id="hmp-sum-pop-status"></div>
+    <textarea class="sum-text" id="hmp-sum-pop-text" readonly placeholder="正在准备会话总结…"></textarea>
+  `;
+
+  shadow.append(style, panel, submenu, ctxCard, statsDrawer, summaryPopover);
 
   const $ctx = id => shadow.getElementById(id);
 
@@ -1962,11 +2173,13 @@
       submenu.style.setProperty(k, v);
       ctxCard.style.setProperty(k, v);
       statsDrawer.style.setProperty(k, v);
+      summaryPopover.style.setProperty(k, v);
     }
     for (const entry of ctxChips.values()) {
       for (const [k, v] of Object.entries(vars)) {
         entry.host.style.setProperty(k, v);
         if (entry.statsHost) entry.statsHost.style.setProperty(k, v);
+        if (entry.summaryHost) entry.summaryHost.style.setProperty(k, v);
       }
     }
   }
@@ -2622,13 +2835,70 @@
         <span class="sd-tok">— tok</span>
         <span class="dot-sep">·</span>
         <span class="sd-hit">—</span>
+        <span class="dot-sep sd-cost-sep" style="display:none">·</span>
+        <span class="sd-cost" style="display:none"></span>
       </span>
     `;
     statsWrap.appendChild(statsBtn);
     statsShadow.append(statsStyle, statsWrap);
 
+    // --- Inline Session Summary Button (beside 关联任务) -------------------
+    const summaryHost = document.createElement('div');
+    summaryHost.setAttribute(SUMMARY_BTN_ATTR, VERSION);
+    summaryHost.style.cssText = 'display:inline-flex;align-items:center;flex:0 0 auto;margin:0 2px;vertical-align:middle;';
+    const summaryShadow = summaryHost.attachShadow({ mode: 'open' });
+    const summaryStyle = document.createElement('style');
+    summaryStyle.textContent = `
+      :host { all: initial; display: inline-flex; align-items: center; }
+      .sum-trigger {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--hmp-muted, #9ca3af);
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 24px;
+        padding: 2px 6px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        font-size: 11.5px;
+        line-height: 1;
+        user-select: none;
+        white-space: nowrap;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+      .sum-trigger:hover,
+      .sum-trigger.active {
+        background: var(--hmp-hover, rgba(255, 255, 255, 0.08));
+        color: var(--hmp-fg, #eceef2);
+      }
+      .sum-trigger svg {
+        width: 13px;
+        height: 13px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.4;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+    `;
+    const summaryBtn = document.createElement('button');
+    summaryBtn.type = 'button';
+    summaryBtn.className = 'sum-trigger';
+    summaryBtn.title = '查看或生成会话全过程总结 (Handoff)';
+    summaryBtn.setAttribute('aria-label', '会话总结');
+    summaryBtn.innerHTML = `
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.5L12.5 5.5v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"/><path d="M9.5 2.5v3h3M5.3 8h5.4M5.3 10.6h3.8"/></svg>
+      <span>总结</span>
+    `;
+    summaryShadow.append(summaryStyle, summaryBtn);
+
     for (const [k, v] of Object.entries(vars)) {
       statsHost.style.setProperty(k, v);
+      summaryHost.style.setProperty(k, v);
     }
 
     const entry = {
@@ -2643,6 +2913,10 @@
       statsTpsEl: statsBtn.querySelector('.sd-tps'),
       statsTokEl: statsBtn.querySelector('.sd-tok'),
       statsHitEl: statsBtn.querySelector('.sd-hit'),
+      statsCostSepEl: statsBtn.querySelector('.sd-cost-sep'),
+      statsCostEl: statsBtn.querySelector('.sd-cost'),
+      summaryHost,
+      summaryBtn,
       data: null,
       lastFetch: 0,
       pending: false,
@@ -2654,7 +2928,14 @@
     for (const evt of ['pointerdown', 'mousedown', 'click']) {
       chipHost.addEventListener(evt, e => e.stopPropagation());
       statsHost.addEventListener(evt, e => e.stopPropagation());
+      summaryHost.addEventListener(evt, e => e.stopPropagation());
     }
+
+    summaryBtn.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleSummaryPopover(entry);
+    });
 
     statsBtn.addEventListener('click', e => {
       e.preventDefault();
@@ -2723,6 +3004,10 @@
       entry.statsTpsEl.textContent = formatHotspotTps(summary.tps);
       entry.statsTokEl.textContent = `${compact(summary.totalTokens)} tok`;
       entry.statsHitEl.textContent = formatHitPct(summary.cacheHitRate, 0);
+      const hasCost = typeof summary.costUsd === 'number' && Number.isFinite(summary.costUsd);
+      entry.statsCostSepEl.style.display = hasCost ? '' : 'none';
+      entry.statsCostEl.style.display = hasCost ? '' : 'none';
+      entry.statsCostEl.textContent = hasCost ? formatUsd(summary.costUsd) : '';
     }
     entry.statsBtn.classList.toggle('active', isStatsDrawerOpen && activeStatsEntry === entry);
   }
@@ -3045,6 +3330,7 @@
       summary.totalTokens ?? null,
       summary.outputTokens ?? null,
       summary.cacheHitRate ?? null,
+      summary.costUsd ?? null,
       summary.tps ?? null,
       summary.status ?? null,
     ]);
@@ -3172,10 +3458,15 @@
 
     if (summary) {
       pillEl.textContent = `${summary.rounds} 轮 · ${summary.steps} 步`;
+      const costItem =
+        typeof summary.costUsd === 'number' && Number.isFinite(summary.costUsd)
+          ? `<span class="sd-summary-item">预估花费 <strong>${formatUsd(summary.costUsd)}</strong></span>`
+          : '';
       summaryEl.innerHTML = `
         <span class="sd-summary-item">输出速度 <strong>${formatTps(summary.tps)}</strong></span>
         <span class="sd-summary-item">总 Token <strong>${compact(summary.totalTokens)}</strong></span>
         <span class="sd-summary-item">缓存命中 <strong>${formatHitPct(summary.cacheHitRate, 1)}</strong></span>
+        ${costItem}
         <span class="sd-summary-item">总用时 <strong>${formatDuration(summary.totalSeconds)}</strong></span>
       `;
     } else {
@@ -3759,6 +4050,247 @@
     renderStatsDrawer({ forceRender: true });
   });
 
+  let isSummaryPopoverOpen = false;
+  let activeSummaryEntry = null;
+  let summaryEpoch = 0;
+
+  function formatSummaryMeta(record) {
+    if (!record) return '暂无已保存总结';
+    const parts = [];
+    if (record.model) parts.push(record.model);
+    if (Number.isInteger(record.stepCount) && record.stepCount > 0) parts.push(`${record.stepCount} 步`);
+    if (Number.isFinite(record.generatedAt) && record.generatedAt > 0) {
+      const d = new Date(record.generatedAt);
+      const pad = n => String(n).padStart(2, '0');
+      parts.push(`${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`);
+    }
+    if (record.truncated) parts.push('已裁剪超长上下文');
+    return parts.join(' · ') || '已保存';
+  }
+
+  function setSummaryPopoverStatus(msg, kind = '') {
+    const el = $ctx('hmp-sum-pop-status');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = kind ? `sum-status ${kind}` : 'sum-status';
+  }
+
+  function setSummarySettingsStatus(msg, kind = '') {
+    const el = $ctx('hmp-sum-set-status');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = kind ? `sd-set-status ${kind}` : 'sd-set-status';
+  }
+
+  function renderSummaryViews(record, convId = null) {
+    const meta = formatSummaryMeta(record);
+    const text = record?.summary || '';
+    const hasSummary = Boolean(text.trim());
+    const actionLabel = hasSummary ? '重新生成' : '生成';
+    if (!convId || !activeSummaryEntry || activeSummaryEntry.convId === convId) {
+      const popMeta = $ctx('hmp-sum-pop-meta');
+      const popText = $ctx('hmp-sum-pop-text');
+      const popRegen = $ctx('hmp-sum-pop-regen');
+      if (popMeta) popMeta.textContent = meta;
+      if (popText) popText.value = text;
+      if (popRegen) popRegen.textContent = actionLabel;
+    }
+    const setMeta = $ctx('hmp-sum-set-meta');
+    const setText = $ctx('hmp-sum-set-text');
+    const setRegen = $ctx('hmp-sum-set-regen');
+    if (setMeta) setMeta.textContent = meta;
+    if (setText) setText.value = text;
+    if (setRegen) setRegen.textContent = actionLabel;
+  }
+
+  async function copyTextWithFeedback(text, btn, idleLabel = '复制') {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch {}
+      ta.remove();
+    }
+    if (btn) {
+      btn.textContent = '已复制';
+      setTimeout(() => {
+        if (btn.isConnected) btn.textContent = idleLabel;
+      }, 1500);
+    }
+  }
+
+  function positionSummaryPopover(anchor) {
+    if (!anchor || !anchor.isConnected) return;
+    const rect = anchor.getBoundingClientRect();
+    const margin = 12;
+    const gap = 8;
+
+    summaryPopover.style.left = '0px';
+    summaryPopover.style.top = '0px';
+    const pRect = summaryPopover.getBoundingClientRect();
+
+    let left = rect.left + rect.width / 2 - pRect.width / 2;
+    if (left + pRect.width > window.innerWidth - margin) {
+      left = window.innerWidth - pRect.width - margin;
+    }
+    if (left < margin) left = margin;
+
+    let top = rect.top - pRect.height - gap;
+    if (top < margin) {
+      top = Math.min(window.innerHeight - pRect.height - margin, rect.bottom + gap);
+    }
+    if (top < margin) top = margin;
+
+    summaryPopover.style.left = `${Math.round(left)}px`;
+    summaryPopover.style.top = `${Math.round(top)}px`;
+  }
+
+  function closeSummaryPopover() {
+    isSummaryPopoverOpen = false;
+    summaryPopover.classList.remove('open');
+    if (activeSummaryEntry?.summaryBtn) {
+      activeSummaryEntry.summaryBtn.classList.remove('active');
+    }
+    activeSummaryEntry = null;
+  }
+
+  async function runGenerateSummary(convId, { target = 'popover' } = {}) {
+    if (!convId) {
+      if (target === 'popover') setSummaryPopoverStatus('未识别到当前会话 ID', 'err');
+      else setSummarySettingsStatus('未识别到当前会话 ID', 'err');
+      return;
+    }
+    const popRegen = $ctx('hmp-sum-pop-regen');
+    const setRegen = $ctx('hmp-sum-set-regen');
+    if (popRegen) popRegen.disabled = true;
+    if (setRegen) setRegen.disabled = true;
+    if (target === 'popover') setSummaryPopoverStatus('正在读取完整轨迹并生成总结…');
+    else setSummarySettingsStatus('正在读取完整轨迹并生成总结…');
+
+    const epoch = ++summaryEpoch;
+    try {
+      const res = await callSidecar('generate_session_summary', { conversationId: convId }, 185000);
+      if (epoch !== summaryEpoch) return;
+      if (!res?.ok || !res.record) {
+        const msg = res?.error || '生成总结失败';
+        if (target === 'popover') setSummaryPopoverStatus(msg, 'err');
+        else setSummarySettingsStatus(msg, 'err');
+        return;
+      }
+      renderSummaryViews(res.record, convId);
+      setSummaryPopoverStatus('已生成并持久化保存，可直接复制', 'ok');
+      setSummarySettingsStatus('已覆盖更新当前会话总结', 'ok');
+    } catch (err) {
+      if (epoch !== summaryEpoch) return;
+      const msg = err?.message || '生成总结异常';
+      if (target === 'popover') setSummaryPopoverStatus(msg, 'err');
+      else setSummarySettingsStatus(msg, 'err');
+    } finally {
+      if (popRegen) popRegen.disabled = false;
+      if (setRegen) setRegen.disabled = false;
+    }
+  }
+
+  async function openSummaryPopover(entry) {
+    ensureMounted();
+    applyTheme();
+    if (activeSummaryEntry && activeSummaryEntry !== entry) {
+      activeSummaryEntry.summaryBtn?.classList.remove('active');
+    }
+    activeSummaryEntry = entry;
+    isSummaryPopoverOpen = true;
+    entry.summaryBtn?.classList.add('active');
+    summaryPopover.classList.add('open');
+    positionSummaryPopover(entry.summaryBtn);
+
+    const convId = findConversationId(entry.trigger) || entry.convId;
+    if (convId) entry.convId = convId;
+    if (!convId) {
+      renderSummaryViews(null, null);
+      setSummaryPopoverStatus('未识别到当前会话 ID', 'err');
+      return;
+    }
+
+    const epoch = ++summaryEpoch;
+    setSummaryPopoverStatus('正在读取已保存的总结…');
+    const popText = $ctx('hmp-sum-pop-text');
+    if (popText) popText.value = '';
+    try {
+      const res = await callSidecar('get_session_summary', { conversationId: convId }, 5000);
+      if (epoch !== summaryEpoch || !isSummaryPopoverOpen) return;
+      renderSummaryViews(res?.record || null, convId);
+      if (res?.record) {
+        setSummaryPopoverStatus('已加载上次总结（可复制或点击重新生成覆盖）');
+      } else {
+        setSummaryPopoverStatus('暂无总结，点击“生成”开始总结当前完整会话');
+      }
+      positionSummaryPopover(entry.summaryBtn);
+    } catch (err) {
+      if (epoch !== summaryEpoch) return;
+      setSummaryPopoverStatus(err?.message || '读取总结失败', 'err');
+    }
+  }
+
+  function toggleSummaryPopover(entry) {
+    if (isSummaryPopoverOpen && activeSummaryEntry === entry) {
+      closeSummaryPopover();
+    } else {
+      void openSummaryPopover(entry);
+    }
+  }
+
+  async function loadSettingsSummary(convId) {
+    setSummarySettingsStatus('');
+    if (!convId) {
+      renderSummaryViews(null, null);
+      setSummarySettingsStatus('未识别到当前会话 ID');
+      return;
+    }
+    try {
+      const res = await callSidecar('get_session_summary', { conversationId: convId }, 5000);
+      renderSummaryViews(res?.record || null, convId);
+    } catch (err) {
+      setSummarySettingsStatus(err?.message || '读取总结失败', 'err');
+    }
+  }
+
+  $ctx('hmp-sum-pop-close').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeSummaryPopover();
+  });
+
+  $ctx('hmp-sum-pop-copy').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    void copyTextWithFeedback($ctx('hmp-sum-pop-text')?.value || '', $ctx('hmp-sum-pop-copy'), '复制');
+  });
+
+  $ctx('hmp-sum-pop-regen').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const convId = (activeSummaryEntry && (findConversationId(activeSummaryEntry.trigger) || activeSummaryEntry.convId)) || statsConvId;
+    void runGenerateSummary(convId, { target: 'popover' });
+  });
+
+  $ctx('hmp-sum-set-copy').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    void copyTextWithFeedback($ctx('hmp-sum-set-text')?.value || '', $ctx('hmp-sum-set-copy'), '复制');
+  });
+
+  $ctx('hmp-sum-set-regen').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const convId = (activeStatsEntry && findConversationId(activeStatsEntry.trigger)) || activeStatsEntry?.convId || statsConvId;
+    void runGenerateSummary(convId, { target: 'settings' });
+  });
+
   let isTitleSettingsOpen = false;
   let titleClearApiKey = false;
 
@@ -3779,7 +4311,7 @@
     const titleEl = statsDrawer.querySelector('.sd-title');
     if (settingsBtn) settingsBtn.classList.toggle('active', isTitleSettingsOpen);
     if (settingsPane) settingsPane.hidden = !isTitleSettingsOpen;
-    if (titleEl) titleEl.textContent = isTitleSettingsOpen ? '会话标题设置' : '会话统计';
+    if (titleEl) titleEl.textContent = isTitleSettingsOpen ? 'Provider 与会话工具' : '会话统计';
     if (isTitleSettingsOpen) {
       if (summaryEl) summaryEl.style.display = 'none';
       if (emptyEl) emptyEl.hidden = true;
@@ -3827,6 +4359,8 @@
     applyTitleSettingsView();
     if (isTitleSettingsOpen) {
       void loadTitleConfigForm();
+      const convId = (activeStatsEntry && findConversationId(activeStatsEntry.trigger)) || activeStatsEntry?.convId || statsConvId;
+      void loadSettingsSummary(convId);
     }
   });
 
@@ -4040,8 +4574,10 @@
       if (!activeSet.has(trig) || !trig.isConnected) {
         if (activeCtxEntry === entry) hideCtxCard();
         if (activeStatsEntry === entry) closeStatsDrawer();
+        if (activeSummaryEntry === entry) closeSummaryPopover();
         entry.host.remove();
         entry.statsHost?.remove();
+        entry.summaryHost?.remove();
         ctxChips.delete(trig);
       }
     }
@@ -4056,6 +4592,11 @@
       }
       if (entry.host.parentElement !== slot.row || entry.host.previousElementSibling !== slot.branch) {
         slot.row.insertBefore(entry.host, slot.branch.nextSibling);
+      }
+      const taskWrap = slot.row.querySelector('.taskmd-cp-wrap');
+      const summaryAnchor = taskWrap && taskWrap.parentElement === slot.row ? taskWrap : entry.host;
+      if (entry.summaryHost.parentElement !== slot.row || entry.summaryHost.previousElementSibling !== summaryAnchor) {
+        slot.row.insertBefore(entry.summaryHost, summaryAnchor.nextSibling);
       }
       const box = trig.closest('[data-testid="agent-input-box"]');
       if (box) {
@@ -4080,6 +4621,9 @@
           statsDetails = null;
           resetStatsViewState();
           void loadStatsDetails(entry, { force: false });
+          if (isTitleSettingsOpen) {
+            void loadSettingsSummary(nextConv);
+          }
         }
       }
       const interval = document.hidden ? 60000 : isCtxCardOpen || isStatsDrawerOpen ? 10000 : 15000;
@@ -4154,6 +4698,9 @@
     if (isStatsDrawerOpen && !path.includes(statsDrawer) && (!activeStatsEntry || !path.includes(activeStatsEntry.statsHost))) {
       closeStatsDrawer();
     }
+    if (isSummaryPopoverOpen && !path.includes(summaryPopover) && (!activeSummaryEntry || !path.includes(activeSummaryEntry.summaryHost))) {
+      closeSummaryPopover();
+    }
   }
 
   function onKeyDown(e) {
@@ -4161,6 +4708,7 @@
       if (isOpen) hidePanel();
       if (isCtxCardOpen) hideCtxCard();
       if (isStatsDrawerOpen) closeStatsDrawer();
+      if (isSummaryPopoverOpen) closeSummaryPopover();
     }
   }
 
@@ -4176,6 +4724,9 @@
     }
     if (isStatsDrawerOpen) {
       positionStatsDrawer();
+    }
+    if (isSummaryPopoverOpen && activeSummaryEntry) {
+      positionSummaryPopover(activeSummaryEntry.summaryBtn);
     }
   }
 
@@ -4207,8 +4758,8 @@
   document.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('resize', onWindowResizeOrScroll, true);
 
-  // Remove any stale ctx chips / stats bars from a previous version
-  for (const old of document.querySelectorAll(`[${CTX_CHIP_ATTR}], [${STATS_BAR_ATTR}]`)) {
+  // Remove any stale ctx chips / stats bars / summary buttons from a previous version
+  for (const old of document.querySelectorAll(`[${CTX_CHIP_ATTR}], [${STATS_BAR_ATTR}], [${SUMMARY_BTN_ATTR}]`)) {
     old.remove();
   }
 
@@ -4219,6 +4770,7 @@
     for (const entry of ctxChips.values()) {
       if (node === entry.host || entry.host.contains(node)) return true;
       if (entry.statsHost && (node === entry.statsHost || entry.statsHost.contains(node))) return true;
+      if (entry.summaryHost && (node === entry.summaryHost || entry.summaryHost.contains(node))) return true;
     }
     return false;
   };
@@ -4267,6 +4819,7 @@
     dispose() {
       hidePanel();
       hideCtxCard();
+      closeSummaryPopover();
       onSidebarResizeEnd();
       closeStatsDrawer();
       clearInterval(pollTimer);
@@ -4278,6 +4831,7 @@
       for (const entry of ctxChips.values()) {
         entry.host.remove();
         entry.statsHost?.remove();
+        entry.summaryHost?.remove();
       }
       ctxChips.clear();
       document.removeEventListener('pointerover', onPointerOver, true);

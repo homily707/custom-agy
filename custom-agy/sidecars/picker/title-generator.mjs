@@ -28,7 +28,7 @@ export function maskApiKey(key) {
   return `${s.slice(0, 4)}****${s.slice(-4)}`;
 }
 
-function normalizeSessionTitleConfig(st = {}) {
+export function normalizeSessionTitleConfig(st = {}) {
   const obj = st && typeof st === 'object' ? st : {};
   return {
     enabled: obj.enabled === true,
@@ -169,70 +169,126 @@ function extractResponseContent(provider, json) {
   return '';
 }
 
-export async function requestCustomProviderTitle(config, promptBody, { fetchImpl = fetch, signal = null } = {}) {
+export async function requestCustomProviderCompletion(
+  config,
+  {
+    systemPrompt,
+    userMessage,
+    maxTokens = 64,
+    temperature = 0.2,
+    timeoutMs = null,
+    timeoutLabel = 'Custom provider timeout',
+    fetchImpl = fetch,
+    signal = null,
+  }
+) {
   const provider = config.provider === 'anthropic' ? 'anthropic' : 'openai';
   const endpoint = buildProviderEndpoint(provider, config.baseUrl);
   if (!endpoint) throw new Error('Missing custom provider baseUrl');
   if (!config.model) throw new Error('Missing custom provider model');
-
-  const systemPrompt = typeof config.systemPrompt === 'string' && config.systemPrompt.trim()
-    ? config.systemPrompt.trim()
-    : DEFAULT_SYSTEM_PROMPT;
-  const userMessage = `User prompts in chronological order:\n${promptBody}\n\nGenerate the concise session title:`;
 
   const headers = {
     'Content-Type': 'application/json',
     ...(config.headers && typeof config.headers === 'object' ? config.headers : {}),
   };
 
-  let body;
-  if (provider === 'anthropic') {
-    if (config.apiKey) headers['x-api-key'] = config.apiKey;
-    headers['anthropic-version'] ||= '2023-06-01';
-    body = {
+  const buildBody = tokLimit => {
+    if (provider === 'anthropic') {
+      return {
+        model: config.model,
+        max_tokens: tokLimit,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userMessage }],
+      };
+    }
+    return {
       model: config.model,
-      max_tokens: 64,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userMessage }],
-    };
-  } else {
-    if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-    body = {
-      model: config.model,
-      temperature: 0.2,
-      max_tokens: 64,
+      temperature,
+      max_tokens: tokLimit,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userMessage },
       ],
     };
+  };
+
+  if (provider === 'anthropic') {
+    if (config.apiKey) headers['x-api-key'] = config.apiKey;
+    headers['anthropic-version'] ||= '2023-06-01';
+  } else if (config.apiKey) {
+    headers.Authorization = `Bearer ${config.apiKey}`;
   }
 
-  const timeoutMs = Number.isFinite(config.timeoutMs) && config.timeoutMs >= 1000 ? config.timeoutMs : 15000;
+  const resolvedTimeoutMs =
+    Number.isFinite(timeoutMs) && timeoutMs >= 1000
+      ? timeoutMs
+      : Number.isFinite(config.timeoutMs) && config.timeoutMs >= 1000
+        ? config.timeoutMs
+        : 15000;
   const controller = new AbortController();
   const onAbort = () => controller.abort(signal?.reason);
   if (signal) {
     if (signal.aborted) controller.abort(signal.reason);
     else signal.addEventListener('abort', onAbort, { once: true });
   }
-  const timer = setTimeout(() => controller.abort(new Error('Title provider timeout')), timeoutMs);
+  const timer = setTimeout(() => controller.abort(new Error(timeoutLabel)), resolvedTimeoutMs);
+
+  const candidates = [maxTokens];
+  if (maxTokens > 8192) {
+    for (const fallback of [65536, 32768, 16384, 8192]) {
+      if (fallback < maxTokens) candidates.push(fallback);
+    }
+  }
 
   try {
-    const res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Provider HTTP ${res.status}`);
+    let lastError = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const tokLimit = candidates[i];
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildBody(tokLimit)),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        return extractResponseContent(provider, json);
+      }
+      let errDetail = '';
+      try {
+        errDetail = typeof res.text === 'function' ? await res.text() : '';
+      } catch {}
+      const isMaxTokensError =
+        res.status === 400 && /max_tokens|max_completion_tokens|output.*token|range of/i.test(errDetail);
+      if (isMaxTokensError && i + 1 < candidates.length) {
+        continue;
+      }
+      const shortDetail = errDetail ? `: ${errDetail.slice(0, 180)}` : '';
+      lastError = new Error(`Provider HTTP ${res.status}${shortDetail}`);
+      break;
     }
-    const json = await res.json();
-    return normalizeTitle(extractResponseContent(provider, json), config.maxTitleBytes);
+    throw lastError || new Error('Custom provider request failed');
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
   }
+}
+
+export async function requestCustomProviderTitle(config, promptBody, { fetchImpl = fetch, signal = null } = {}) {
+  const systemPrompt = typeof config.systemPrompt === 'string' && config.systemPrompt.trim()
+    ? config.systemPrompt.trim()
+    : DEFAULT_SYSTEM_PROMPT;
+  const userMessage = `User prompts in chronological order:\n${promptBody}\n\nGenerate the concise session title:`;
+  const raw = await requestCustomProviderCompletion(config, {
+    systemPrompt,
+    userMessage,
+    maxTokens: 64,
+    temperature: 0.2,
+    timeoutLabel: 'Title provider timeout',
+    fetchImpl,
+    signal,
+  });
+  return normalizeTitle(raw, config.maxTitleBytes);
 }
 
 export class SessionTitleManager {

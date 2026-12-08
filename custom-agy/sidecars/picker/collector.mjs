@@ -6,8 +6,9 @@ import { createRequire } from 'node:module';
 import { AntigravityClient } from './vendor/client.mjs';
 import { quotaMetrics, requestCacheMetrics, tokenCount, trajectoryMetrics } from './vendor/metrics.mjs';
 import { QuotaEstimator } from './vendor/quota-estimator.mjs';
-import { buildConversationStats, buildConversationSummary } from './stats.mjs';
+import { buildConversationStats, buildConversationSummary, dateKey, sumUsageRowsCostUsd } from './stats.mjs';
 import { SessionTitleManager } from './title-generator.mjs';
+import { SessionSummaryManager } from './summary-generator.mjs';
 
 const require = createRequire(import.meta.url);
 const pricing = require('./vendor/pricing.cjs')();
@@ -24,28 +25,6 @@ const parseStamp = value =>
   typeof value === 'string' && /^20\d\d-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value))
     ? Date.parse(value)
     : null;
-
-const dateFormatters = new Map();
-
-function dateKey(ms, timeZone = 'Asia/Shanghai') {
-  try {
-    let fmt = dateFormatters.get(timeZone);
-    if (!fmt) {
-      fmt = new Intl.DateTimeFormat('en-CA', {
-        timeZone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      });
-      dateFormatters.set(timeZone, fmt);
-    }
-    const parts = fmt.formatToParts(ms);
-    const get = key => parts.find(p => p.type === key)?.value || '00';
-    return `${get('year')}-${get('month')}-${get('day')}`;
-  } catch {
-    return new Date(ms).toISOString().slice(0, 10);
-  }
-}
 
 export function quotaModelFamily(value) {
   const s = String(value || '');
@@ -367,6 +346,10 @@ export class PickerMetricsCollector {
       client: this.client,
       statePath: process.env.CUSTOM_AGY_TITLE_STATE_PATH || join(dataDir, 'session-titles-v1.json'),
     });
+    this.summaryManager = new SessionSummaryManager({
+      client: this.client,
+      statePath: process.env.CUSTOM_AGY_SUMMARY_STATE_PATH || join(dataDir, 'session-summaries-v1.json'),
+    });
     this.estimatorSeeded = false;
 
     this.serverPid = null;
@@ -516,8 +499,12 @@ export class PickerMetricsCollector {
       const metrics = trajectoryMetrics(raw);
       const rows = extractUsageRows(raw, id);
       this.mergeRows(rows);
+      const costUsd = sumUsageRowsCostUsd(rows, {
+        timeZone: this.timeZone,
+        aliases: this.getModelAliases(rows),
+      });
       entry.context = metrics.context || null;
-      entry.summary = buildConversationSummary(metrics);
+      entry.summary = buildConversationSummary(metrics, { costUsd });
       entry.updatedAt = Date.now();
       return { context: entry.context, summary: entry.summary };
     })()
@@ -536,7 +523,10 @@ export class PickerMetricsCollector {
     try {
       await this.client.discover();
       const raw = await this.client.trajectory(id, { force });
-      const stats = buildConversationStats(raw);
+      const stats = buildConversationStats(raw, {
+        timeZone: this.timeZone,
+        aliases: this.getModelAliases(),
+      });
       const entry = this.contextCache.get(id);
       if (entry) {
         entry.summary = stats.summary;
@@ -637,6 +627,15 @@ export class PickerMetricsCollector {
     });
   }
 
+  getModelAliases(extraRows = []) {
+    const models = [];
+    for (const r of this.records.values()) models.push(r.model);
+    for (const r of extraRows) {
+      if (r?.model) models.push(r.model);
+    }
+    return pricing.buildShortAliases(models);
+  }
+
   computeQuotaWindows(groups) {
     if (!Array.isArray(groups) || !groups.length) return {};
     const cacheKey = `${this.identity || ''}|${this.recordsVersion}|${this.quotaAt}`;
@@ -646,9 +645,7 @@ export class PickerMetricsCollector {
     const specs = buildQuotaWindowSpecs(groups);
     if (!specs.length) return {};
 
-    const allModels = [];
-    for (const r of this.records.values()) allModels.push(r.model);
-    const aliases = pricing.buildShortAliases(allModels);
+    const aliases = this.getModelAliases();
 
     for (const spec of specs) {
       this.windowCache.ensureBucket(this.identity, spec);
@@ -777,9 +774,18 @@ export class PickerMetricsCollector {
     return this.titleManager.regenerateTitle(conversationId);
   }
 
+  async getSessionSummary(conversationId) {
+    return this.summaryManager.getSummary(conversationId);
+  }
+
+  async generateSessionSummary(conversationId) {
+    return this.summaryManager.generateSummary(conversationId);
+  }
+
   dispose() {
     this.disposed = true;
     this.titleManager?.dispose();
+    this.summaryManager?.dispose();
     this.windowCache.dispose();
     this.estimator.dispose();
   }
