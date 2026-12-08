@@ -165,6 +165,112 @@ test('SessionTitleManager generates, supersedes on new prompt, and respects manu
   }
 });
 
+test('SessionTitleManager overwrites built-in initial title and recovers falsely pinned state', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'custom-agy-builtin-title-'));
+  const configPath = join(dir, 'custom-agy.json');
+  const statePath = join(dir, 'titles.json');
+  const convId = '44444444-4444-4444-4444-444444444444';
+  const legacyPinnedConvId = '55555555-5555-5555-5555-555555555555';
+
+  try {
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        sessionTitle: {
+          enabled: true,
+          provider: 'openai',
+          baseUrl: 'https://example.invalid/v1',
+          apiKey: 'test-key',
+          model: 'deepseek-chat',
+          debounceMs: 10,
+        },
+      }),
+      'utf8',
+    );
+    await writeFile(
+      statePath,
+      JSON.stringify({
+        version: 1,
+        sessions: {
+          [legacyPinnedConvId]: {
+            lastPromptCount: 1,
+            lastPromptHash: 'old-hash',
+            lastGeneratedTitle: '',
+            pinned: true,
+            updatedAt: 1000,
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    const titles = new Map([
+      [convId, 'Built-in Auto Title'],
+      [legacyPinnedConvId, 'Built-in Auto Title 2'],
+    ]);
+    const mockClient = {
+      async callConversation(method, body) {
+        if (method === 'GetConversation') {
+          return { id: body.conversationId, annotations: { title: titles.get(body.conversationId) || '' } };
+        }
+        if (method === 'UpdateConversation') {
+          titles.set(body.conversationId, body.annotations.title);
+          return { id: body.conversationId, annotations: { title: body.annotations.title } };
+        }
+        throw new Error(`Unexpected method: ${method}`);
+      },
+    };
+
+    let nowMs = Date.parse('2026-12-06T12:00:00Z');
+    const mockFetch = async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      const userMsg = payload.messages[1].content;
+      const title = userMsg.includes('legacy follow-up') ? 'Recovered Title' : 'Custom AGY Title';
+      return {
+        ok: true,
+        async json() {
+          return { choices: [{ message: { content: title } }] };
+        },
+      };
+    };
+
+    const manager = new SessionTitleManager({
+      client: mockClient,
+      configPath,
+      statePath,
+      fetchImpl: mockFetch,
+      now: () => nowMs,
+    });
+
+    // New session already has a built-in title before first generation: should overwrite it.
+    await manager.onTrajectory(convId, {
+      trajectory: {
+        steps: [
+          { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { text: 'first prompt' }, metadata: { createdAt: '2026-12-06T11:59:50Z' } },
+        ],
+      },
+    });
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(titles.get(convId), 'Custom AGY Title');
+
+    // Legacy falsely-pinned session (pinned: true with empty lastGeneratedTitle) recovers on next prompt.
+    await manager.onTrajectory(legacyPinnedConvId, {
+      trajectory: {
+        steps: [
+          { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { text: 'initial' }, metadata: { createdAt: '2026-12-06T11:59:50Z' } },
+          { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { text: 'legacy follow-up' }, metadata: { createdAt: '2026-12-06T11:59:55Z' } },
+        ],
+      },
+    });
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(titles.get(legacyPinnedConvId), 'Recovered Title');
+
+    manager.dispose();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('SessionTitleManager getPublicConfig, saveConfig, and regenerateTitle preserve secrets and existing fields', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'custom-agy-cfg-'));
   const configPath = join(dir, 'custom-agy.json');

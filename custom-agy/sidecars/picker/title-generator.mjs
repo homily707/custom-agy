@@ -350,11 +350,13 @@ export class SessionTitleManager {
         const entries = raw?.sessions && typeof raw.sessions === 'object' ? Object.entries(raw.sessions) : [];
         for (const [id, rec] of entries.slice(-MAX_STORED_SESSIONS)) {
           if (!GUID.test(id) || !rec || typeof rec !== 'object') continue;
+          const lastGeneratedTitle = typeof rec.lastGeneratedTitle === 'string' ? rec.lastGeneratedTitle : '';
           this.states.set(id.toLowerCase(), {
             lastPromptCount: Number.isInteger(rec.lastPromptCount) ? rec.lastPromptCount : 0,
             lastPromptHash: typeof rec.lastPromptHash === 'string' ? rec.lastPromptHash : '',
-            lastGeneratedTitle: typeof rec.lastGeneratedTitle === 'string' ? rec.lastGeneratedTitle : '',
-            pinned: rec.pinned === true,
+            lastGeneratedTitle,
+            // Recover sessions that were falsely pinned before custom-agy ever generated a title.
+            pinned: rec.pinned === true && Boolean(lastGeneratedTitle),
             updatedAt: Number.isFinite(rec.updatedAt) ? rec.updatedAt : 0,
           });
         }
@@ -443,6 +445,12 @@ export class SessionTitleManager {
     if (typeof job.timer.unref === 'function') job.timer.unref();
   }
 
+  isUserPinnedTitle(currentTitle, record) {
+    // Only treat an existing title as user-pinned after custom-agy has generated at least once;
+    // otherwise Antigravity's built-in initial title would falsely pin new sessions on first prompt.
+    return Boolean(record?.lastGeneratedTitle && currentTitle && currentTitle !== record.lastGeneratedTitle);
+  }
+
   async runGeneration(id, revision, prompts, promptHash, config) {
     const job = this.jobs.get(id);
     if (this.disposed || !job || job.revision !== revision) return;
@@ -459,11 +467,11 @@ export class SessionTitleManager {
         ? currentConv.annotations.title.trim()
         : '';
       const record = this.states.get(id);
-      if (existingTitle && (!record?.lastGeneratedTitle || existingTitle !== record.lastGeneratedTitle)) {
+      if (this.isUserPinnedTitle(existingTitle, record)) {
         this.states.set(id, {
           lastPromptCount: prompts.length,
           lastPromptHash: promptHash,
-          lastGeneratedTitle: record?.lastGeneratedTitle || '',
+          lastGeneratedTitle: record.lastGeneratedTitle,
           pinned: true,
           updatedAt: this.now(),
         });
@@ -486,11 +494,11 @@ export class SessionTitleManager {
       const latestTitle = typeof latestConv?.annotations?.title === 'string'
         ? latestConv.annotations.title.trim()
         : '';
-      if (latestTitle && (!record?.lastGeneratedTitle || latestTitle !== record.lastGeneratedTitle)) {
+      if (this.isUserPinnedTitle(latestTitle, record)) {
         this.states.set(id, {
           lastPromptCount: prompts.length,
           lastPromptHash: promptHash,
-          lastGeneratedTitle: record?.lastGeneratedTitle || '',
+          lastGeneratedTitle: record.lastGeneratedTitle,
           pinned: true,
           updatedAt: this.now(),
         });
