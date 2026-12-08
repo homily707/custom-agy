@@ -914,7 +914,7 @@
       position: fixed;
       top: 40px;
       right: 0;
-      bottom: 0;
+      bottom: 120px;
       width: 416px;
       max-width: 46vw;
       pointer-events: auto;
@@ -925,8 +925,10 @@
       background: var(--hmp-bg);
       color: var(--hmp-fg);
       border-top: 1px solid var(--hmp-border);
+      border-bottom: 1px solid var(--hmp-border);
       border-left: 1px solid var(--hmp-border);
       border-top-left-radius: 10px;
+      border-bottom-left-radius: 10px;
       box-shadow: -8px 0 28px rgba(0, 0, 0, var(--hmp-shadow-alpha));
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       font-size: 12px;
@@ -3026,6 +3028,14 @@
     return `${sign}${compact(Math.abs(delta))}`;
   }
 
+  function resetStatsViewState() {
+    expandedTurns.clear();
+    expandedSteps.clear();
+    turnViewMode.clear();
+    expandedInitConvId = null;
+    lastStatsRenderKey = '';
+  }
+
   function summaryFingerprint(summary) {
     if (!summary || typeof summary !== 'object') return '';
     return JSON.stringify([
@@ -3054,13 +3064,15 @@
         if (!best || r.width * r.height > best.width * best.height) best = r;
       }
     }
+    const bottomReserve = 120;
     if (best) {
       const pad = 6;
       const minTop = 40;
       const left = Math.max(pad, Math.round(best.left));
       const top = Math.max(minTop, Math.round(best.top));
       const width = Math.min(window.innerWidth - left - pad, Math.round(best.width));
-      const height = Math.min(window.innerHeight - top - pad, Math.round(best.height - Math.max(0, minTop - best.top)));
+      const maxHeight = Math.max(220, window.innerHeight - top - bottomReserve);
+      const height = Math.min(maxHeight, Math.round(best.height - Math.max(0, minTop - best.top)));
       return { left, top, width, height };
     }
     const left = Math.min(260, Math.round(window.innerWidth * 0.16));
@@ -3068,7 +3080,7 @@
       left,
       top: 40,
       width: Math.max(520, window.innerWidth - left - 12),
-      height: Math.max(320, window.innerHeight - 52),
+      height: Math.max(220, window.innerHeight - 40 - bottomReserve),
     };
   }
 
@@ -3122,7 +3134,7 @@
     const summary = details?.summary || activeStatsEntry?.data?.summary || null;
     const turns = Array.isArray(details?.turns) ? details.turns : [];
 
-    // Auto-expand the latest turn on first open of a conversation.
+    // Scroll to latest turn on first render of a conversation; keep all turns collapsed by default.
     let justInitializedConv = false;
     if (turns.length && expandedInitConvId !== statsConvId) {
       expandedInitConvId = statsConvId;
@@ -3130,10 +3142,6 @@
       expandedTurns.clear();
       expandedSteps.clear();
       turnViewMode.clear();
-      const latestTurn = turns[turns.length - 1];
-      if (latestTurn && latestTurn.steps?.length) {
-        expandedTurns.add(latestTurn.index);
-      }
     }
 
     const lastTurn = turns[turns.length - 1] || null;
@@ -3698,20 +3706,22 @@
     ensureMounted();
     statsDrawer.classList.add('open');
     isStatsDrawerOpen = true;
+    resetStatsViewState();
     const nextConv = findConversationId(entry.trigger) || entry.convId;
     if (nextConv !== statsConvId) {
       statsDetails = null;
       statsFetchedSummaryFp = '';
-      lastStatsRenderKey = '';
     }
     isTitleSettingsOpen = false;
     applyTitleSettingsView();
+    renderStatsDrawer({ forceRender: true });
     void loadStatsDetails(entry, { force: false });
   }
 
   function closeStatsDrawer() {
     isStatsDrawerOpen = false;
     isTitleSettingsOpen = false;
+    resetStatsViewState();
     statsDrawer.classList.remove('open');
     if (activeStatsEntry) {
       activeStatsEntry.statsBtn?.classList.remove('active');
@@ -4068,6 +4078,7 @@
         updateChipVisual(entry);
         if (isStatsDrawerOpen && activeStatsEntry === entry) {
           statsDetails = null;
+          resetStatsViewState();
           void loadStatsDetails(entry, { force: false });
         }
       }
@@ -4139,6 +4150,9 @@
     }
     if (isCtxCardOpen && !path.includes(ctxCard) && (!activeCtxEntry || !path.includes(activeCtxEntry.host))) {
       hideCtxCard();
+    }
+    if (isStatsDrawerOpen && !path.includes(statsDrawer) && (!activeStatsEntry || !path.includes(activeStatsEntry.statsHost))) {
+      closeStatsDrawer();
     }
   }
 
