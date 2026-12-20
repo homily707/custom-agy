@@ -600,6 +600,7 @@ export function buildConversationStats(raw, { timeZone = 'Asia/Shanghai', aliase
       costRow: {
         at: startMs,
         model: chat.modelDisplayName || chat.responseModel || usage.model || chat.model || '',
+        responseModel: chat.responseModel || '',
         uncached: cache?.uncachedTokens ?? tokenCount(usage.inputTokens) ?? 0,
         cacheRead: tokenCount(usage.cacheReadTokens) ?? 0,
         cacheWrite: tokenCount(usage.cacheWriteTokens) ?? 0,

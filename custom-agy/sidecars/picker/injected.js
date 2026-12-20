@@ -1,7 +1,7 @@
 (function boot() {
   'use strict';
 
-  const VERSION = '0.4.0';
+  const VERSION = '0.4.1';
   const GLOBAL_KEY = '__agHoverModelPicker';
   const BRIDGE_KEY = '__agHoverModelPickerBridge';
   const BINDING_NAME = '__agHoverModelPickerCall';
@@ -194,7 +194,7 @@
     const name = String(group?.name || '');
     const value = id + ' ' + name;
     if (/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(value)) return 'gemini-argon';
-    if (/gemini|hydrogen|carbon|neon|orchestrator/i.test(value)) return 'gemini';
+    if (/gemini|hydrogen|helium|carbon|neon|orchestrator/i.test(value)) return 'gemini';
     if (
       /claude|sonnet|opus|haiku|anthropic|gpt|openai/i.test(value) ||
       /(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(value) ||

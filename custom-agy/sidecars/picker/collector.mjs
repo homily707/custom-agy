@@ -29,7 +29,7 @@ const parseStamp = value =>
 export function quotaModelFamily(value) {
   const s = String(value || '');
   if (/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(s)) return 'gemini-argon';
-  if (/gemini|hydrogen|carbon|neon|orchestrator/i.test(s)) return 'gemini';
+  if (/gemini|hydrogen|helium|carbon|neon|orchestrator/i.test(s)) return 'gemini';
   if (
     /claude|sonnet|opus|haiku|anthropic|gpt|openai/i.test(s) ||
     /(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(s) ||
@@ -115,6 +115,7 @@ function extractUsageRows(raw, conversationId) {
       id,
       at,
       model: cleanModel(chat.modelDisplayName || chat.responseModel || u.model || chat.model),
+      responseModel: chat.responseModel ? cleanModel(chat.responseModel) : '',
       uncached,
       cacheRead,
       cacheWrite,

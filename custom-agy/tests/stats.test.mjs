@@ -396,3 +396,59 @@ test('buildConversationStats and sumUsageRowsCostUsd compute session costUsd for
   );
 });
 
+test('pricing matches unversioned Gemini codename display names and falls back to responseModel', () => {
+  const at = Date.parse('2026-12-20T07:00:00.000Z');
+  // Gemini Neon (Medium): $3/1M uncached, $0.15/1M cacheRead, $15/1M output
+  // 100k * 3 + 1M * 0.15 + 10k * 15 = 0.3 + 0.15 + 0.15 = 0.6
+  assert.equal(
+    sumUsageRowsCostUsd([
+      { at, model: 'Gemini Neon (Medium)', uncached: 100000, cacheRead: 1000000, cacheWrite: 0, output: 10000 },
+    ]),
+    0.6
+  );
+
+  // Gemini Carbon (High) after 2026-12-01: $4/1M uncached, $0.2/1M cacheRead, $20/1M output
+  // 100k * 4 + 1M * 0.2 + 10k * 20 = 0.4 + 0.2 + 0.2 = 0.8
+  assert.equal(
+    sumUsageRowsCostUsd([
+      { at, model: 'Gemini Carbon (High)', uncached: 100000, cacheRead: 1000000, cacheWrite: 0, output: 10000 },
+    ]),
+    0.8
+  );
+
+  // Fallback to responseModel when display name is renamed to an unknown label
+  const raw = {
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: {
+      cascadeId: 'cost-fallback-1',
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-20T07:00:00.000Z' }, userInput: { items: [{ text: 'hi' }] } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-20T07:00:01.000Z' }, plannerResponse: { response: 'ok' } },
+      ],
+      generatorMetadata: [
+        {
+          stepIndices: [1],
+          chatModel: {
+            modelDisplayName: 'Gemini Future Alias (Medium)',
+            responseModel: 'gemini-4-neon',
+            chatStartMetadata: { createdAt: '2026-12-20T07:00:00.000Z' },
+            timeToFirstToken: '1s',
+            streamingDuration: '1s',
+            usage: {
+              responseId: 'resp-cost-fallback-1',
+              apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+              inputTokens: 100000,
+              cacheReadTokens: 1000000,
+              cacheWriteTokens: 0,
+              outputTokens: 10000,
+            },
+          },
+        },
+      ],
+    },
+  };
+  const stats = buildConversationStats(raw);
+  assert.equal(stats.summary.costUsd, 0.6);
+});
+
+
