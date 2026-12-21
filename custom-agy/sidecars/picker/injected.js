@@ -1,7 +1,7 @@
 (function boot() {
   'use strict';
 
-  const VERSION = '0.4.1';
+  const VERSION = '0.4.2';
   const GLOBAL_KEY = '__agHoverModelPicker';
   const BRIDGE_KEY = '__agHoverModelPickerBridge';
   const BINDING_NAME = '__agHoverModelPickerCall';

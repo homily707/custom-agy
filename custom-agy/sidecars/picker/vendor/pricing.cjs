@@ -151,7 +151,7 @@ module.exports = function createPricing() {
     const k = String(key || '').toLowerCase(), d = String(date || '');
     const afterDec26 = d >= '2026-12-01', afterJan27 = d >= '2027-01-01';
     if (/^gemini (?:4 )?neon\b/.test(k)) return { base: [3, 0.15, 0, 15], note: 'flat1m' };
-    if (/^gemini (?:4 )?hydrogen\b/.test(k)) return { base: [1.5, 0.075, 0, 7.5], note: 'flat1m' };
+    if (/^gemini (?:4 )?(hydrogen|helium)\b/.test(k)) return { base: [1.5, 0.075, 0, 7.5], note: 'flat1m' };
     if (/^gemini (?:4 )?(carbon|argon)\b/.test(k)) return afterDec26 ? { base: [4, 0.2, 0, 20], note: 'flat1m' } : { base: [2, 0.1, 0, 10], note: 'intro' };
     if (/^gemini 3\.[678] flash\b/.test(k)) return afterJan27 ? { base: [1.5, 0.15, 0, 7.5] } : { base: [0.75, 0.075, 0, 3.75], note: 'intro' };
     if (/^gemini 3\.5 flash[\s-]lite\b/.test(k)) return { base: [0.3, 0.03, 0, 2.5] };

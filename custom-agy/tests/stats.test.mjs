@@ -416,6 +416,15 @@ test('pricing matches unversioned Gemini codename display names and falls back t
     0.8
   );
 
+  // Gemini Helium (Medium): $1.5/1M uncached, $0.075/1M cacheRead, $7.5/1M output
+  // 100k * 1.5 + 1M * 0.075 + 10k * 7.5 = 0.15 + 0.075 + 0.075 = 0.3
+  assert.equal(
+    sumUsageRowsCostUsd([
+      { at, model: 'Gemini Helium (Medium)', uncached: 100000, cacheRead: 1000000, cacheWrite: 0, output: 10000 },
+    ]),
+    0.3
+  );
+
   // Fallback to responseModel when display name is renamed to an unknown label
   const raw = {
     status: 'CASCADE_RUN_STATUS_IDLE',
