@@ -1,7 +1,7 @@
 (function boot() {
   'use strict';
 
-  const VERSION = '0.4.2';
+  const VERSION = '0.4.3';
   const GLOBAL_KEY = '__agHoverModelPicker';
   const BRIDGE_KEY = '__agHoverModelPickerBridge';
   const BINDING_NAME = '__agHoverModelPickerCall';
@@ -9,6 +9,9 @@
   const CTX_CHIP_ATTR = 'data-ag-hmp-ctx';
   const STATS_BAR_ATTR = 'data-ag-hmp-stats';
   const SUMMARY_BTN_ATTR = 'data-ag-hmp-summary';
+  const REPO_WRAP_ATTR = 'data-ag-hmp-repo-wrap';
+  const REPO_SRC_ATTR = 'data-ag-hmp-repo-src';
+  const REPO_STYLE_ID = 'ag-hmp-repo-style';
 
   if (window !== window.top) return;
   if (!document.documentElement) {
@@ -4758,15 +4761,245 @@
   document.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('resize', onWindowResizeOrScroll, true);
 
-  // Remove any stale ctx chips / stats bars / summary buttons from a previous version
-  for (const old of document.querySelectorAll(`[${CTX_CHIP_ATTR}], [${STATS_BAR_ATTR}], [${SUMMARY_BTN_ATTR}]`)) {
+  // --- Sidebar [repo] Badge Renderer ---------------------------------------
+  const REPO_TITLE_RE = /^\[([A-Za-z0-9][A-Za-z0-9._/-]{0,48})\]\s+(.+)$/;
+  const REPO_GENERIC_SUFFIXES = new Set([
+    'cli', 'app', 'ui', 'web', 'api', 'sdk', 'lib', 'pkg', 'service', 'svc',
+    'server', 'client', 'bot', 'plugin', 'ext', 'v1', 'v2', 'v3', 'go', 'py', 'rs', 'js', 'ts',
+  ]);
+  const REPO_HUES = [208, 158, 268, 32, 338, 186, 98, 292, 14, 228];
+
+  function parseRepoTitle(rawText) {
+    const raw = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!raw || raw.charCodeAt(0) !== 91) return null;
+    const m = REPO_TITLE_RE.exec(raw);
+    if (!m) return null;
+    const repo = m[1].trim();
+    const cleanTitle = m[2].trim();
+    if (!repo || !cleanTitle) return null;
+    return { repo, cleanTitle, raw };
+  }
+
+  function abbreviateRepoName(repo) {
+    const clean = String(repo || '').trim().split('/').filter(Boolean).pop() || '';
+    if (!clean) return '';
+    const parts = clean.split(/[-_]+/).filter(Boolean);
+    let label = clean;
+    if (parts.length >= 2) {
+      const last = parts[parts.length - 1];
+      label = REPO_GENERIC_SUFFIXES.has(last.toLowerCase()) ? parts[parts.length - 2] : last;
+    }
+    return label.length > 10 ? label.slice(0, 10) : label;
+  }
+
+  function repoBadgeColors(repo, dark) {
+    const key = String(repo || '').toLowerCase();
+    let hash = 2166136261;
+    for (let i = 0; i < key.length; i++) {
+      hash ^= key.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const hue = REPO_HUES[(hash >>> 0) % REPO_HUES.length];
+    return dark
+      ? {
+          fg: `hsl(${hue}, 82%, 78%)`,
+          bg: `hsla(${hue}, 72%, 55%, 0.16)`,
+          border: `hsla(${hue}, 72%, 62%, 0.40)`,
+        }
+      : {
+          fg: `hsl(${hue}, 74%, 30%)`,
+          bg: `hsla(${hue}, 72%, 48%, 0.11)`,
+          border: `hsla(${hue}, 72%, 44%, 0.36)`,
+        };
+  }
+
+  function ensureRepoBadgeStyles() {
+    if (!document.head || document.getElementById(REPO_STYLE_ID)) return;
+    const st = document.createElement('style');
+    st.id = REPO_STYLE_ID;
+    st.textContent = [
+      `[${REPO_SRC_ATTR}="1"]{display:none !important}`,
+      '.ag-hmp-repo-wrap{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;flex:1 1 auto;overflow:hidden;vertical-align:middle}',
+      '.ag-hmp-repo-badge{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;box-sizing:border-box;height:18px;padding:0 5px;border:1px solid var(--ag-repo-border);border-radius:4px;background:var(--ag-repo-bg);color:var(--ag-repo-fg);font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:10.5px;font-weight:600;line-height:1;letter-spacing:.01em;white-space:nowrap;pointer-events:none;user-select:none}',
+      '.ag-hmp-repo-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    ].join('');
+    document.head.appendChild(st);
+  }
+
+  function safeRect(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    try {
+      return el.getBoundingClientRect();
+    } catch {
+      return null;
+    }
+  }
+
+  function isIgnoredSidebarNode(el) {
+    if (!el || typeof el.closest !== 'function') return true;
+    return Boolean(
+      el.closest(
+        `[${REPO_WRAP_ATTR}="1"], [data-taskmd-sidebar-badge="1"], [data-taskmd-composer-mount="1"], .taskmd-cp-menu, [data-testid="agent-input-box"], .surface-composer-card, input, textarea, select, [contenteditable="true"], [contenteditable=""]`
+      )
+    );
+  }
+
+  function isSidebarGeometry(el, inExplicitSidebar) {
+    const rect = safeRect(el);
+    if (!rect) return true;
+    if (rect.width === 0 && rect.height === 0) return false;
+    if (rect.height < 12 || rect.height > 64) return false;
+    if (inExplicitSidebar) return true;
+    return rect.left >= -4 && rect.left < 460 && rect.right <= 560;
+  }
+
+  function findSidebarRoot() {
+    const headings = document.querySelectorAll('h1, h2, h3, div, span, p, header');
+    for (let i = 0; i < headings.length; i++) {
+      const h = headings[i];
+      if (!visibleEl(h) || isIgnoredSidebarNode(h)) continue;
+      if (h.children && h.children.length > 0) continue;
+      const txt = String(h.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt !== 'Conversations' && txt !== 'All Conversations') continue;
+      const hRect = safeRect(h);
+      if (hRect && (hRect.left > 420 || hRect.top > 300 || hRect.height > 48)) continue;
+      let cur = h.parentElement;
+      let best = cur;
+      for (let hops = 0; cur && cur !== document.body && hops < 12; cur = cur.parentElement, hops++) {
+        const tag = (cur.tagName || '').toUpperCase();
+        const r = safeRect(cur);
+        if (r && r.width > 560) break;
+        if (tag === 'ASIDE' || tag === 'NAV' || cur.getAttribute?.('role') === 'navigation') {
+          return cur;
+        }
+        if (!r || r.height >= 160) best = cur;
+      }
+      if (best) return best;
+    }
+    const landmarks = document.querySelectorAll('aside, nav, [role="navigation"]');
+    for (let k = 0; k < landmarks.length; k++) {
+      const lm = landmarks[k];
+      if (!visibleEl(lm)) continue;
+      const lmRect = safeRect(lm);
+      if (!lmRect || (lmRect.left < 160 && lmRect.width >= 140 && lmRect.width <= 560 && lmRect.height >= 160)) {
+        return lm;
+      }
+    }
+    return document.body;
+  }
+
+  const repoBadgePairs = new Map(); // sourceEl -> { wrap, badge, text, raw, dark }
+
+  function detachRepoBadge(src) {
+    const pair = repoBadgePairs.get(src);
+    if (pair) {
+      pair.wrap.remove();
+      repoBadgePairs.delete(src);
+    }
+    if (src && src.getAttribute?.(REPO_SRC_ATTR) === '1') {
+      src.removeAttribute(REPO_SRC_ATTR);
+    }
+  }
+
+  function applyRepoBadgeContent(pair, parsed, dark) {
+    if (pair.raw === parsed.raw && pair.dark === dark) return;
+    const label = abbreviateRepoName(parsed.repo);
+    const colors = repoBadgeColors(label, dark);
+    pair.badge.textContent = label;
+    pair.badge.style.setProperty('--ag-repo-fg', colors.fg);
+    pair.badge.style.setProperty('--ag-repo-bg', colors.bg);
+    pair.badge.style.setProperty('--ag-repo-border', colors.border);
+    pair.text.textContent = parsed.cleanTitle;
+    pair.raw = parsed.raw;
+    pair.dark = dark;
+  }
+
+  function syncSidebarRepoBadges() {
+    ensureRepoBadgeStyles();
+    const dark = detectDarkTheme();
+
+    // 1. Reconcile existing mounted pairs (handles title updates, manual renames, unmounts).
+    for (const [src, pair] of [...repoBadgePairs.entries()]) {
+      if (!src.isConnected || !pair.wrap.isConnected || src.nextElementSibling !== pair.wrap) {
+        detachRepoBadge(src);
+        continue;
+      }
+      const parsed = parseRepoTitle(src.textContent);
+      if (!parsed) {
+        detachRepoBadge(src);
+        continue;
+      }
+      applyRepoBadgeContent(pair, parsed, dark);
+    }
+
+    // Remove any orphaned wrap elements left behind if React replaced a row.
+    for (const orphan of document.querySelectorAll(`[${REPO_WRAP_ATTR}="1"]`)) {
+      const prev = orphan.previousElementSibling;
+      if (!prev || !repoBadgePairs.has(prev)) {
+        orphan.remove();
+      }
+    }
+
+    // 2. Scan sidebar leaf text elements for [repo] titles.
+    const root = findSidebarRoot();
+    const inExplicitSidebar = root !== document.body;
+    const candidates = root.querySelectorAll('span, div, p, a');
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (repoBadgePairs.has(el)) continue;
+      if (el.children && el.children.length > 0) continue;
+      if (!visibleEl(el) || isIgnoredSidebarNode(el) || !isSidebarGeometry(el, inExplicitSidebar)) continue;
+      const parsed = parseRepoTitle(el.textContent);
+      if (!parsed) continue;
+      const parent = el.parentElement;
+      if (!parent) continue;
+
+      const wrap = document.createElement('span');
+      wrap.setAttribute(REPO_WRAP_ATTR, '1');
+      wrap.className = 'ag-hmp-repo-wrap';
+      const badge = document.createElement('span');
+      badge.className = 'ag-hmp-repo-badge';
+      const text = document.createElement('span');
+      text.className = 'ag-hmp-repo-text';
+      wrap.appendChild(badge);
+      wrap.appendChild(text);
+
+      el.setAttribute(REPO_SRC_ATTR, '1');
+      parent.insertBefore(wrap, el.nextSibling);
+
+      const pair = { wrap, badge, text, raw: '', dark: null };
+      applyRepoBadgeContent(pair, parsed, dark);
+      repoBadgePairs.set(el, pair);
+    }
+  }
+
+  function cleanupSidebarRepoBadges() {
+    for (const src of [...repoBadgePairs.keys()]) {
+      detachRepoBadge(src);
+    }
+    for (const el of document.querySelectorAll(`[${REPO_SRC_ATTR}="1"]`)) {
+      el.removeAttribute(REPO_SRC_ATTR);
+    }
+    for (const wrap of document.querySelectorAll(`[${REPO_WRAP_ATTR}="1"]`)) {
+      wrap.remove();
+    }
+    document.getElementById(REPO_STYLE_ID)?.remove();
+  }
+
+  // Remove any stale ctx chips / stats bars / summary buttons / repo badges from a previous version
+  for (const old of document.querySelectorAll(`[${CTX_CHIP_ATTR}], [${STATS_BAR_ATTR}], [${SUMMARY_BTN_ATTR}], [${REPO_WRAP_ATTR}]`)) {
     old.remove();
+  }
+  for (const oldSrc of document.querySelectorAll(`[${REPO_SRC_ATTR}]`)) {
+    oldSrc.removeAttribute(REPO_SRC_ATTR);
   }
 
   let syncTimer = null;
   const isOwnNode = node => {
     if (!(node instanceof Node)) return false;
     if (node === host || host.contains(node)) return true;
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    if (el && (el.id === REPO_STYLE_ID || el.closest?.(`[${REPO_WRAP_ATTR}="1"]`))) return true;
     for (const entry of ctxChips.values()) {
       if (node === entry.host || entry.host.contains(node)) return true;
       if (entry.statsHost && (node === entry.statsHost || entry.statsHost.contains(node))) return true;
@@ -4779,7 +5012,10 @@
     if (syncTimer !== null) return;
     syncTimer = setTimeout(() => {
       syncTimer = null;
-      if (!document.hidden) syncCtxChips();
+      if (!document.hidden) {
+        syncCtxChips();
+        syncSidebarRepoBadges();
+      }
     }, delay);
   }
 
@@ -4792,6 +5028,7 @@
   domObserver.observe(document.documentElement, {
     childList: true,
     subtree: true,
+    characterData: true,
     attributes: true,
     attributeFilter: ['data-cascade-id', 'data-testid', 'hidden', 'inert'],
   });
@@ -4809,9 +5046,13 @@
   document.addEventListener('visibilitychange', onVisibilityChange);
 
   const pollTimer = setInterval(() => {
-    if (!document.hidden) syncCtxChips();
+    if (!document.hidden) {
+      syncCtxChips();
+      syncSidebarRepoBadges();
+    }
   }, 10000);
   syncCtxChips();
+  syncSidebarRepoBadges();
 
   window[GLOBAL_KEY] = {
     version: VERSION,
@@ -4828,6 +5069,7 @@
         syncTimer = null;
       }
       domObserver.disconnect();
+      cleanupSidebarRepoBadges();
       for (const entry of ctxChips.values()) {
         entry.host.remove();
         entry.statsHost?.remove();
